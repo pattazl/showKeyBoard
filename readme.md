@@ -28,22 +28,6 @@
 
 ## How to use
 
-Install for the first time, install
-
-`ShowKeyBoard_Setup_(version)_(date).exe`
-
-Unzip version as below,  please note that manual backup and restore of data is required when update
-
-`ShowKeyBoard_portable_(version)_(date).7z
-
-Follow the prompts to select during installation, such as whether to keep the configuration, whether to create a shortcut, etc. The default configuration can be used in general
-
-**Note**:
-
-1. Due to the use of system hooks, some computers may report viruses by mistake and need to be trusted.
-2. On some systems, you may need to run in administrator mode, otherwise showKeyBoard will not be able to listen to the keys
-4. If the system time is incorrect, for example, the time of a certain day changes to N years later, it may lead to the loss of application usage duration data. Please run the `fixStat修复统计数据.bat` file in the installation directory. 
-
 ### NodeJs version
 >This version starts with 1.xx, and after 1.61, it is dominated by Rust
 
@@ -77,9 +61,27 @@ User directory\ShowKeyBoard\
 
 #### Windows system
 
+Install for the first time, install
+
+`ShowKeyBoard_Setup_(version)_(date).exe`
+
+Unzip version as below,  please note that manual backup and restore of data is required when update
+
+`ShowKeyBoard_portable_(version)_(date).7z`
+
+Follow the prompts to select during installation, such as whether to keep the configuration, whether to create a shortcut, etc. The default configuration can be used in general
+
+**Note**:
+
+1. Due to the use of system hooks, some computers may report viruses by mistake and need to be trusted.
+2. On some systems, you may need to run in administrator mode, otherwise showKeyBoard will not be able to listen to the keys
+
 Launch showkeyboard.exe
 
 #### MacOS system
+
+download install file `ShowKeyBoard_macos_(version)_(date).dmg`
+
 1. Direct drag installation
 2. Release in system settings
 1. The prompt "Finish" pops up
