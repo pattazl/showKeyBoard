@@ -209,10 +209,10 @@ impl UiManager {
         }
         #[cfg(not(windows))]
         {
-            // macOS：缓存由 winutil::symbol_font_family 内部 OnceLock 处理
-            crate::winutil::symbol_font_family()
-                .unwrap_or(family)
-                .to_string()
+            // macOS：CoreText 会对缺失字形逐字符回退（emoji/symbol 自动取对应字体），
+            // 不需要整体换字体族。整体切换会导致出现符号时所有字符字体突变、宽度测量失真。
+            let _ = text;
+            family.to_string()
         }
     }
 
@@ -403,12 +403,32 @@ impl UiManager {
             };
             (text_w + (12.0 * scale).round() as i32 + text_w / 50).max(40)
         };
-        // Text 左右各 4px 逻辑边距
-        let usable_w = (pw as f32 - 8.0 * scale).round().max(40.0) as i32;
-        let ph = if ui.gui_height > 0 {
-            ((ui.gui_height as f32) * size_k).round() as i32
-        } else {
-            // GDI 精确测量文本换行后的真实高度（物理像素）
+        // 先按可用宽度测量内容真实高度（物理像素，含换行与 emoji 撑高的行框）。
+        // guiHeight 是最小高度：内容更高时窗口随内容增加，避免文本被裁剪/偏出垂直中心。
+        #[cfg(target_os = "macos")]
+        let content_h = {
+            // 与 ui/mac.rs 视图完全一致：逻辑宽度 = round(pw/scale)，文本区宽度
+            // 由 nat::text_max_width_pt 统一给出（含左右 4pt 内边距与换行判定余量）。
+            // 不能拿物理像素宽度去测，否则 pw/scale 取整会让测量比渲染窄 1~2px，
+            // 出现「文字还没换行、窗口高度先变成两行」的抖动。
+            let view_w_pt = (pw as f64 / scale as f64).round().max(1.0);
+            let h_pt = crate::winutil::measure_text_height_pt(
+                &merged,
+                font,
+                ui.gui_text_size as f64,
+                ui.gui_text_bold,
+                nat::text_max_width_pt(view_w_pt),
+            );
+            if h_pt > 0.0 {
+                (h_pt * scale as f64).round() as i32 + (10.0 * scale).round() as i32
+            } else {
+                Self::estimate_height(&merged, pw, font_px)
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let content_h = {
+            // Text 左右各 4px 逻辑边距
+            let usable_w = (pw as f32 - 8.0 * scale).round().max(40.0) as i32;
             let (lines, line_h, _) =
                 crate::winutil::measure_text(&merged, font, font_px, ui.gui_text_bold, usable_w);
             if lines > 0 {
@@ -416,6 +436,11 @@ impl UiManager {
             } else {
                 Self::estimate_height(&merged, pw, font_px)
             }
+        };
+        let ph = if ui.gui_height > 0 {
+            (((ui.gui_height as f32) * size_k).round() as i32).max(content_h)
+        } else {
+            content_h
         };
 
         // 位置：偏移量与宽高使用同一单位约定（guiDpiscale=1 为物理像素，0 为逻辑像素）

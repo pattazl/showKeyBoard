@@ -90,16 +90,18 @@ pub fn server_start_failed(lang: Lang, detail: &str) -> String {
 pub mod macos {
     use super::Lang;
 
-    /// 辅助功能授权对话框：返回 (AppleScript 脚本, 用户点“去授权”时 stdout 中出现的按钮名)
+    /// 辅助功能授权提示（首次检测到无权限时自动弹出）：
+    /// 返回 (AppleScript 脚本, 用户点"去授权"时 stdout 中出现的按钮名)
     pub fn accessibility_dialog(lang: Lang) -> (&'static str, &'static str) {
         match lang {
             Lang::En => (
                 concat!(
                     r#"display dialog "#,
                     r#""ShowKeyBoard needs to monitor keyboard and mouse activity.\n\n"#,
-                    r#""Accessibility permission has not been granted yet.\n"#,
-                    r#"Click 'Grant Access' to open System Settings. After enabling this app, "#,
-                    r#"capturing starts automatically within 10 seconds.""#,
+                    r#"Accessibility permission has not been granted yet.\n\n"#,
+                    r#"If you just reinstalled or updated ShowKeyBoard, remove the old ShowKeyBoard "#,
+                    r#"entry in System Settings → Privacy & Security → Accessibility, then add the new one.\n\n"#,
+                    r#"Click 'Grant Access' to open System Settings.""#,
                     r#" with title "ShowKeyBoard Needs Accessibility Permission""#,
                     r#" buttons {"Later", "Grant Access"} default button "Grant Access" with icon caution"#
                 ),
@@ -109,12 +111,38 @@ pub mod macos {
                 concat!(
                     r#"display dialog "#,
                     r#""ShowKeyBoard 需要监控键盘鼠标动作。\n\n"#,
-                    r#"当前尚未获得「辅助功能」授权。\n"#,
-                    r#"点击「去授权」打开系统设置，勾选本程序后，程序会在 10 秒内自动检测并开始捕获。""#,
+                    r#"当前尚未获得「辅助功能」授权。\n\n"#,
+                    r#"如果是重新安装或更新程序，请先在 系统设置 → 隐私与安全性 → 辅助功能 "#,
+                    r#"中移除旧的 ShowKeyBoard 条目，再重新添加。\n\n"#,
+                    r#"点击「去授权」打开系统设置。""#,
                     r#" with title "ShowKeyBoard 需要辅助功能权限""#,
                     r#" buttons {"稍后", "去授权"} default button "去授权" with icon caution"#
                 ),
                 "去授权",
+            ),
+        }
+    }
+
+    /// 授权异常提示对话框：用户确认后仅提示，不做额外动作
+    pub fn accessibility_failed_dialog(lang: Lang) -> &'static str {
+        match lang {
+            Lang::En => concat!(
+                r#"display dialog "#,
+                r#""Accessibility permission is still unavailable.\n"#,
+                r#"Please go to System Settings → Privacy & Security → Accessibility, "#,
+                r#"enable ShowKeyBoard, then restart the app.\n\n"#,
+                r#"Keyboard and mouse capturing will not work until permission is granted.""#,
+                r#" with title "ShowKeyBoard — Capturing Disabled""#,
+                r#" buttons {"OK"} default button "OK" with icon stop"#
+            ),
+            Lang::Zh => concat!(
+                r#"display dialog "#,
+                r#""多次检测后仍未获取到「辅助功能」授权。\n"#,
+                r#"请前往 系统设置 → 隐私与安全性 → 辅助功能，"#,
+                r#"勾选 ShowKeyBoard 后重启应用。\n\n"#,
+                r#"在获得授权前，键盘鼠标捕获功能无法正常工作。""#,
+                r#" with title "ShowKeyBoard — 捕获已禁用""#,
+                r#" buttons {"好的"} default button "好的" with icon stop"#
             ),
         }
     }
