@@ -5,7 +5,7 @@
 //! 与 Windows 的低级钩子一样，回调只做最轻量的状态更新与入队，
 //! 字符串处理、配置读取、界面显示与统计上报都在消费线程完成。
 #![allow(dead_code)]
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -454,7 +454,7 @@ fn consume_events(shared: Arc<Shared>, rx: Receiver<Ev>) {
     }
 }
 
-/// 检查"辅助功能"授权（AXIsProcessTrustedWithOptions，不触发系统弹窗）
+/// 检查"辅助功能"授权（AXIsProcessTrustedWithOptions，prompt=false 不触发系统弹窗）
 #[cfg(target_os = "macos")]
 fn is_accessibility_trusted() -> bool {
     use core_foundation::base::TCFType;
@@ -473,8 +473,8 @@ fn is_accessibility_trusted() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef()) != 0 }
 }
 
-/// 弹框提示授权，返回用户是否选择"去授权"（经 osascript，避免引入 AppKit 绑定依赖）
-/// 注意：AppleScript 字符串里的引号必须用「」，否则会提前闭合导致弹框内容为空
+/// 弹辅助功能授权提示，返回用户是否选择"去授权"
+/// （经 osascript，避免引入 AppKit 绑定依赖）
 #[cfg(target_os = "macos")]
 fn prompt_accessibility_dialog(lang: crate::i18n::Lang) -> bool {
     let (script, grant_label) = crate::i18n::macos::accessibility_dialog(lang);
@@ -484,6 +484,13 @@ fn prompt_accessibility_dialog(lang: crate::i18n::Lang) -> bool {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).contains(grant_label))
         .unwrap_or(false)
+}
+
+/// 弹授权异常提示框（仅提示，无后续动作）
+#[cfg(target_os = "macos")]
+fn prompt_accessibility_failed(lang: crate::i18n::Lang) {
+    let script = crate::i18n::macos::accessibility_failed_dialog(lang);
+    let _ = std::process::Command::new("osascript").arg("-e").arg(script).status();
 }
 
 /// 跳转到 系统设置 → 隐私与安全性 → 辅助功能
@@ -513,7 +520,7 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
             std::thread::Builder::new()
                 .name("input-tap".into())
                 .spawn(move || {
-                    // 未授权提示只弹一次，避免每次等待超时都重复打扰
+                    // 未授权提示只弹一次，避免每次循环都打扰
                     let mut prompted = false;
                     loop {
                         if is_accessibility_trusted() {
@@ -522,37 +529,46 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                                 Err(e) => {
                                     eprintln!("input: rdev listen failed: {:?}", e);
                                     std::thread::sleep(Duration::from_secs(5));
+                                    continue;
                                 }
                             }
-                        } else {
-                            // 初次检测到未授权就立即弹系统对话框引导（不再先静默等待），
-                            // 确认后打开设置页
-                            if !prompted {
-                                prompted = true;
-                                if prompt_accessibility_dialog(tap_shared.lang()) {
-                                    open_accessibility_settings();
-                                }
+                        }
+                        if tap_shared.exit.load(Ordering::Relaxed) {
+                            break;
+                        }
+
+                        if !prompted {
+                            prompted = true;
+                            // 首次查询到无权限：自动弹提示（含"更新需先移除旧条目"的说明）
+                            if prompt_accessibility_dialog(tap_shared.lang()) {
+                                open_accessibility_settings();
                             }
-                            // 确认后 10 秒内持续检测：用户在设置里勾选授权后立即开始捕获
-                            let deadline = Instant::now() + Duration::from_secs(10);
+                            // 之后每 1 秒检查一次，30 秒内拿到授权立即开始捕获；
+                            // 检查期间不再弹框，避免反复打扰
+                            let deadline = Instant::now() + Duration::from_secs(30);
                             while !is_accessibility_trusted()
                                 && !tap_shared.exit.load(Ordering::Relaxed)
                                 && Instant::now() < deadline
                             {
-                                std::thread::sleep(Duration::from_millis(500));
+                                std::thread::sleep(Duration::from_secs(1));
                             }
                             if tap_shared.exit.load(Ordering::Relaxed) {
                                 break;
                             }
-                            // 10 秒内未完成授权：静默等待（不再重复弹框），授权后自动开始
-                            while !is_accessibility_trusted()
-                                && !tap_shared.exit.load(Ordering::Relaxed)
-                            {
-                                std::thread::sleep(Duration::from_millis(500));
+                            // 30 秒后仍未获得授权：弹异常提示（只弹一次）
+                            if !is_accessibility_trusted() {
+                                prompt_accessibility_failed(tap_shared.lang());
                             }
-                            if tap_shared.exit.load(Ordering::Relaxed) {
-                                break;
-                            }
+                        }
+
+                        // 之后无限静默等待，授权后立即开始捕获
+                        while !is_accessibility_trusted()
+                            && !tap_shared.exit.load(Ordering::Relaxed)
+                        {
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                        if tap_shared.exit.load(Ordering::Relaxed) {
+                            break;
                         }
                     }
                 })

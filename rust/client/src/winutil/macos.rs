@@ -654,49 +654,62 @@ extern "C" {
     static NSFontAttributeName: *const c_void;
 }
 
-/// CoreText 单行文本测量：返回 (行数, 行高, 宽度)，单位为物理像素。
+/// 构造 NSFont：与 ui/mac.rs 的实际绘制共用同一套参数（family 名 + bold trait），
+/// 保证测量与渲染的字体、字重、字号完全一致，避免宽高测量偏差。
+/// `fontWithName:` 需要 PostScript 名，配置里给的是 family 名，因此统一走 NSFontManager。
+pub(crate) fn ns_font(family: &str, size: f64, bold: bool) -> id {
+    unsafe {
+        let size = size.max(1.0);
+        if !family.is_empty() {
+            if let Ok(cfam) = std::ffi::CString::new(family) {
+                let ns_fam: id = msg_send![class!(NSString), alloc];
+                let ns_fam: id = msg_send![ns_fam, initWithUTF8String: cfam.as_ptr()];
+                if ns_fam != nil {
+                    let fm: id = msg_send![class!(NSFontManager), sharedFontManager];
+                    // NSFontTraitMask：Bold = 1<<1；weight 5 = regular，9 = bold
+                    let font: id = msg_send![fm,
+                        fontWithFamily: ns_fam
+                        traits: if bold { 0x02u64 } else { 0u64 }
+                        weight: if bold { 9i64 } else { 5i64 }
+                        size: size];
+                    let _: () = msg_send![ns_fam, release];
+                    if font != nil {
+                        return font;
+                    }
+                }
+            }
+        }
+        if bold {
+            msg_send![class!(NSFont), boldSystemFontOfSize: size]
+        } else {
+            msg_send![class!(NSFont), systemFontOfSize: size]
+        }
+    }
+}
+
+/// 文本测量：返回 (行数, 行高, 宽度)，单位为物理像素。
 /// `font_px` 已是物理像素；文本宽度随字号线性变化，因此直接把物理像素当字号传给 NSFont。
+/// `max_width > 0` 时按该宽度换行，返回的「行高」就是换行后的总高（ui.rs 用行数×行高还原总高），
+/// 这样 🖱️ 等 emoji/symbol 触发字体 fallback 撑高的行框也会被计入。
 pub fn measure_text(
     text: &str,
     family: &str,
     font_px: i32,
     bold: bool,
-    _max_width: i32,
+    max_width: i32,
 ) -> (i32, i32, i32) {
     if text.is_empty() || font_px <= 0 {
         return (0, 0, 0);
     }
     unsafe {
         let pool: id = cocoa::foundation::NSAutoreleasePool::new(nil);
-        let size = font_px as f64;
-        let mut font: id = nil;
-        if !family.is_empty() {
-            if let Ok(cfam) = std::ffi::CString::new(family) {
-                let ns_fam: id = msg_send![class!(NSString), alloc];
-                let ns_fam: id = msg_send![ns_fam, initWithUTF8String: cfam.as_ptr()];
-                if ns_fam != nil {
-                    font = msg_send![class!(NSFont), fontWithName: ns_fam size: size];
-                    // fontWithName 不持有 NSString，用完释放我们持有的引用
-                    let _: () = msg_send![ns_fam, release];
-                }
-            }
-        }
-        if font == nil {
-            font = msg_send![class!(NSFont), systemFontOfSize: size];
-        }
+        let font = ns_font(family, font_px as f64, bold);
         if font == nil {
             let _: () = msg_send![pool, release];
             return (0, 0, 0);
         }
-        if bold {
-            // NSBoldFontMask = 1 << 1
-            let fm: id = msg_send![class!(NSFontManager), sharedFontManager];
-            let b: id = msg_send![fm, convertFont: font toHaveTrait: 0x02usize];
-            if b != nil {
-                font = b;
-            }
-        }
         let Ok(ctext) = std::ffi::CString::new(text) else {
+            let _: () = msg_send![pool, release];
             return (0, 0, 0);
         };
         let ns_text: id = msg_send![class!(NSString), alloc];
@@ -710,6 +723,20 @@ pub fn measure_text(
             dictionaryWithObject: font
             forKey: NSFontAttributeName
         ];
+
+        if max_width > 0 {
+            // 换行测量：与 ui/mac.rs 的 drawWithRect:options:attributes: 使用同一套参数
+            let rect: cocoa::foundation::NSRect = msg_send![ns_text,
+                boundingRectWithSize: cocoa::foundation::NSSize::new(max_width as f64, 1.0e7)
+                options: (1u64 | 2u64)
+                attributes: attrs];
+            let h = rect.size.height.round().max(1.0) as i32;
+            let w = rect.size.width.round() as i32;
+            let _: () = msg_send![ns_text, release];
+            let _: () = msg_send![pool, release];
+            return (1, h, w);
+        }
+
         let attr: id = msg_send![class!(NSAttributedString), alloc];
         let attr: id = msg_send![attr, initWithString: ns_text attributes: attrs];
         if attr == nil {
@@ -723,6 +750,54 @@ pub fn measure_text(
         // drain 自动释放池：ns_fam/attrs 等 autorelease 对象在此统一回收
         let _: () = msg_send![pool, release];
         (1, sz.height.round() as i32, sz.width.round() as i32)
+    }
+}
+
+/// 逻辑点单位测量：与 ui/mac.rs 的绘制使用完全相同的字体与宽度参数，
+/// 返回按 `max_w_pt` 换行后的文本高度（pt）。
+///
+/// ui.rs 若用「物理像素换算后的宽度」测换行，会因 pw/scale 取整比视图实际可用
+/// 宽度窄 1~2 物理像素，出现文本还没换行窗口却先变高的抖动。这里直接按逻辑点
+/// 复算，保证测量与渲染的换行点一致。
+pub fn measure_text_height_pt(
+    text: &str,
+    family: &str,
+    size_pt: f64,
+    bold: bool,
+    max_w_pt: f64,
+) -> f64 {
+    if text.is_empty() || size_pt <= 0.0 || max_w_pt <= 0.0 {
+        return 0.0;
+    }
+    unsafe {
+        let pool: id = cocoa::foundation::NSAutoreleasePool::new(nil);
+        let font = ns_font(family, size_pt, bold);
+        if font == nil {
+            let _: () = msg_send![pool, release];
+            return 0.0;
+        }
+        let Ok(ctext) = std::ffi::CString::new(text) else {
+            let _: () = msg_send![pool, release];
+            return 0.0;
+        };
+        let ns_text: id = msg_send![class!(NSString), alloc];
+        let ns_text: id = msg_send![ns_text, initWithUTF8String: ctext.as_ptr()];
+        if ns_text == nil {
+            let _: () = msg_send![pool, release];
+            return 0.0;
+        }
+        let attrs: id = msg_send![
+            class!(NSDictionary),
+            dictionaryWithObject: font
+            forKey: NSFontAttributeName
+        ];
+        let rect: cocoa::foundation::NSRect = msg_send![ns_text,
+            boundingRectWithSize: cocoa::foundation::NSSize::new(max_w_pt, 1.0e7)
+            options: (1u64 | 2u64)
+            attributes: attrs];
+        let _: () = msg_send![ns_text, release];
+        let _: () = msg_send![pool, release];
+        rect.size.height.max(0.0)
     }
 }
 

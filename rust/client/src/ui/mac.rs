@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
@@ -30,10 +31,22 @@ const NS_COLLECTION_STATIONARY: u64 = 1 << 4;
 const NS_COLLECTION_FULLSCREEN_AUXILIARY: u64 = 1 << 8;
 const NS_BACKING_BUFFERED: u64 = 2;
 const NS_WINDOW_ANIMATION_NONE: i64 = 2;
-/// NSFontTraitMask：Bold
-const NS_FONT_BOLD_MASK: u64 = 2;
 /// NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
 const NS_STRING_DRAWING_OPTS: u64 = 1 | 2;
+
+/// 文本左右内边距（pt）
+pub const TEXT_INSET_PT: f64 = 4.0;
+/// 换行判定余量（pt）：吸收字形宽度的小数误差，避免内容刚好贴边时
+/// 「测量判换行、绘制仍单行」或反之导致的窗口高度抖动。
+pub const TEXT_SLACK_PT: f64 = 1.0;
+
+/// 视图实际可用于文本的宽度（pt）。
+///
+/// 测量（ui.rs 的高度计算）与绘制（drawRect）必须调用同一个函数，
+/// 否则两侧换行阈值不一致，会出现文字未换行但窗口已变成两行高的问题。
+pub fn text_max_width_pt(view_w_pt: f64) -> f64 {
+    (view_w_pt - 2.0 * TEXT_INSET_PT + TEXT_SLACK_PT).max(1.0)
+}
 
 struct ViewState {
     label: String,
@@ -65,35 +78,142 @@ fn ns_color(c: Color) -> id {
     }
 }
 
+/// 与 winutil::measure_text 共用同一字体构造，保证测量与渲染参数完全一致
 fn make_font(name: &str, size: f32, weight: i32) -> id {
-    unsafe {
-        let size = size.max(1.0) as f64;
-        let bold = weight >= 600;
-        if !name.is_empty() {
-            let fm: id = msg_send![class!(NSFontManager), sharedFontManager];
-            let family: id = NSString::alloc(nil).init_str(name);
-            let traits: u64 = if bold { NS_FONT_BOLD_MASK } else { 0 };
-            let w: i64 = if bold { 9 } else { 5 };
-            let font: id = msg_send![fm,
-                fontWithFamily: family
-                traits: traits
-                weight: w
-                size: size];
-            let _: () = msg_send![family, release];
-            if font != nil {
-                return font;
-            }
-        }
-        if bold {
-            msg_send![class!(NSFont), boldSystemFontOfSize: size]
-        } else {
-            msg_send![class!(NSFont), systemFontOfSize: size]
-        }
-    }
+    crate::winutil::ns_font(name, size.max(1.0) as f64, weight >= 600)
 }
 
 extern "C" fn is_opaque(_this: &mut Object, _cmd: Sel) -> bool {
     false
+}
+
+type CTLineRef = *const c_void;
+type CGContextRef = *mut c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGAffineTransform {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    tx: f64,
+    ty: f64,
+}
+
+const CG_AFFINE_IDENTITY: CGAffineTransform = CGAffineTransform {
+    a: 1.0,
+    b: 0.0,
+    c: 0.0,
+    d: 1.0,
+    tx: 0.0,
+    ty: 0.0,
+};
+
+#[link(name = "CoreText", kind = "framework")]
+extern "C" {
+    fn CTLineCreateWithAttributedString(string: *const c_void) -> CTLineRef;
+    fn CTLineGetTypographicBounds(
+        line: CTLineRef,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
+    fn CTLineGetImageBounds(line: CTLineRef, context: CGContextRef) -> NSRect;
+    fn CTLineDraw(line: CTLineRef, context: CGContextRef);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGContextSaveGState(c: CGContextRef);
+    fn CGContextRestoreGState(c: CGContextRef);
+    fn CGContextSetTextMatrix(c: CGContextRef, t: CGAffineTransform);
+    fn CGContextSetTextPosition(c: CGContextRef, x: f64, y: f64);
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    fn CFRelease(cf: *const c_void);
+}
+
+/// 单行文本按字形真实轮廓（CTLine image bounds）垂直居中。
+///
+/// NSString 的行框居中对普通文字够用，但 🖱️ 等 emoji/symbol 的实际字形在
+/// fallback 字体行框内会偏上；用 image bounds 反算 baseline 才能把可见轮廓居中。
+/// 文本需要换行时返回 false，由调用方走 NSString 的多行绘制。
+unsafe fn draw_single_line_centered(
+    text: id,
+    font: id,
+    color: id,
+    max_w: f64,
+    bounds: NSRect,
+) -> bool {
+    // CoreText 使用自己的属性键；颜色交给 CGContext，NSColor 不作为 CTColor 传入。
+    // 注意：kCTFontAttributeName 的实际取值是 "NSFont"（不是 "CTFont"），
+    // 写错会静默回退到 Helvetica 12，导致单行文本字号/字体与多行绘制不一致。
+    let key_font: id = NSString::alloc(nil).init_str("NSFont");
+    let key_color: id = NSString::alloc(nil).init_str("CTForegroundColorFromContext");
+    let ct_attrs: id = msg_send![class!(NSMutableDictionary), dictionary];
+    let yes: id = msg_send![class!(NSNumber), numberWithBool: true];
+    let _: () = msg_send![ct_attrs, setObject: font forKey: key_font];
+    let _: () = msg_send![ct_attrs, setObject: yes forKey: key_color];
+    let _: () = msg_send![key_font, release];
+    let _: () = msg_send![key_color, release];
+
+    let attr_text: id = msg_send![class!(NSAttributedString), alloc];
+    let attr_text: id = msg_send![attr_text, initWithString: text attributes: ct_attrs];
+    if attr_text == nil {
+        return false;
+    }
+    let line = CTLineCreateWithAttributedString(attr_text as *const c_void);
+    if line.is_null() {
+        let _: () = msg_send![attr_text, release];
+        return false;
+    }
+
+    let mut ascent = 0.0f64;
+    let mut descent = 0.0f64;
+    let mut leading = 0.0f64;
+    let width = CTLineGetTypographicBounds(line, &mut ascent, &mut descent, &mut leading);
+    // 与测量共用同一阈值：max_w 已包含 TEXT_SLACK_PT，超过即换行，交回多行绘制
+    if width > max_w {
+        CFRelease(line);
+        let _: () = msg_send![attr_text, release];
+        return false;
+    }
+
+    let ns_ctx: id = msg_send![class!(NSGraphicsContext), currentContext];
+    let ctx: CGContextRef = if ns_ctx == nil {
+        std::ptr::null_mut()
+    } else {
+        msg_send![ns_ctx, CGContext]
+    };
+    if ctx.is_null() {
+        CFRelease(line);
+        let _: () = msg_send![attr_text, release];
+        return false;
+    }
+
+    CGContextSaveGState(ctx);
+    CGContextSetTextMatrix(ctx, CG_AFFINE_IDENTITY);
+    let image = CTLineGetImageBounds(line, ctx);
+    let mid_y = bounds.origin.y + bounds.size.height * 0.5;
+    let baseline = if image.size.width > 0.0 && image.size.height > 0.0 {
+        // image bounds 以 baseline 为原点：把可见轮廓的中心对齐窗口中心
+        mid_y - (image.origin.y + image.size.height * 0.5)
+    } else {
+        // 空白文本没有字形轮廓，退回 typographic bounds
+        mid_y + (descent - ascent) * 0.5
+    };
+    // CoreText 默认使用当前 CGContext 的填充色
+    let _: () = msg_send![color, setFill];
+    CGContextSetTextPosition(ctx, bounds.origin.x + 4.0, baseline);
+    CTLineDraw(line, ctx);
+    CGContextRestoreGState(ctx);
+
+    CFRelease(line);
+    let _: () = msg_send![attr_text, release];
+    true
 }
 
 extern "C" fn draw_rect(this: &mut Object, _cmd: Sel, _dirty: NSRect) {
@@ -162,18 +282,30 @@ extern "C" fn draw_rect(this: &mut Object, _cmd: Sel, _dirty: NSRect) {
         let _: () = msg_send![key_color, release];
 
         let text: id = NSString::alloc(nil).init_str(&label);
-        let max_w = (bounds.size.width - 8.0).max(1.0);
+        let max_w = text_max_width_pt(bounds.size.width);
+        if !label.contains('\n')
+            && !label.contains('\r')
+            && draw_single_line_centered(text, font, color, max_w, bounds)
+        {
+            let _: () = msg_send![text, release];
+            return;
+        }
         let text_rect: NSRect = msg_send![text,
             boundingRectWithSize: NSSize::new(max_w, 1.0e7)
             options: NS_STRING_DRAWING_OPTS
             attributes: attrs];
         let th = text_rect.size.height.max(1.0);
-        let ty = bounds.origin.y + ((bounds.size.height - th) * 0.5).max(0.0);
+        let ty = bounds.origin.y + (bounds.size.height - th) * 0.5;
         let draw = NSRect::new(
             NSPoint::new(bounds.origin.x + 4.0, ty),
             NSSize::new(max_w, th),
         );
-        let _: () = msg_send![text, drawInRect: draw withAttributes: attrs];
+        // 与测量（boundingRectWithSize）显式使用同一组 options：
+        // 行框一致，emoji/symbol 触发字体 fallback 撑高行框时也能垂直居中
+        let _: () = msg_send![text,
+            drawWithRect: draw
+            options: NS_STRING_DRAWING_OPTS
+            attributes: attrs];
         let _: () = msg_send![text, release];
     }
 }
