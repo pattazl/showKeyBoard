@@ -433,7 +433,9 @@ impl UiManager {
             _ => {}
         }
 
-        let edge_color = Color::from_argb_u8(ui.gui_opacity as u8, br, bg_, bb);
+        // 细边框颜色跟文字色一致（web 版是 border:1px solid，取 currentColor），
+        // 用背景色会与背景同色/被颜色键抠掉，表现就是 guiEdge 无效
+        let edge_color = tc;
         comp.set_label(merged.as_str());
         comp.set_bg_color(bg);
         comp.set_txt_color(tc);
@@ -670,10 +672,12 @@ impl UiManager {
         let (br, bg_, bb) = ui.ctrl_bgcolor;
         let (tr, tg, tb) = ui.ctrl_text_color;
         let bg_col = Color::from_argb_u8(ui.ctrl_opacity as u8, br, bg_, bb);
+        let txt_col = Color::from_argb_u8(ui.ctrl_opacity as u8, tr, tg, tb);
         win.comp.set_label(txt.as_str());
         win.comp.set_bg_color(bg_col);
-        win.comp.set_txt_color(Color::from_argb_u8(ui.ctrl_opacity as u8, tr, tg, tb));
-        win.comp.set_edge_color(bg_col);
+        win.comp.set_txt_color(txt_col);
+        // 细边框同文字色（与按键浮窗一致）
+        win.comp.set_edge_color(txt_col);
         win.comp.set_show_edge(ui.gui_edge);
         win.comp.set_font_name(font.as_str());
         win.comp.set_font_size(ui.ctrl_text_size);
@@ -708,7 +712,15 @@ impl UiManager {
         let h_phys = if ui.ctrl_height != 0 {
             (ui.ctrl_height as f32 * scale).round().max(1.0) as i32
         } else {
-            (ui.ctrl_text_size as f32 * scale * 1.8).round().max(1.0) as i32
+            // 精确测量 GDI 行高（物理像素），再加 paint() 预留的上下垂直内边距（各 5*scale）。
+            // 拍脑袋系数 1.8 未考虑字体 descent / ClearType subpixel 渲染，
+            // 在高 DPI 或符号字体下会把文本下半部分裁掉
+            let font_px = ((ui.ctrl_text_size as f32) * scale).round().max(1.0) as i32;
+            let (_lines, line_h, _) =
+                crate::winutil::measure_text(&txt, &font, font_px, ui.ctrl_text_bold, 0);
+            let text_h = if line_h > 0 { line_h } else { (font_px as f32 * 1.25).round() as i32 };
+            let pad_y = (5.0 * scale).round() as i32;
+            text_h + 2 * pad_y
         };
         win.comp.set_scale(scale);
         win.comp.set_corner_radius(ui.ctrl_radius as f32 / scale);
@@ -759,11 +771,12 @@ impl UiManager {
         let (br, bg_, bb) = ui.ctrl_bgcolor;
         let bg_col = Color::from_argb_u8(ui.ctrl_opacity as u8, br, bg_, bb);
         let (tr, tg, tb) = ui.ctrl_text_color;
+        let txt_col = Color::from_argb_u8(ui.ctrl_opacity as u8, tr, tg, tb);
         win.comp.set_label(path.as_str());
         win.comp.set_bg_color(bg_col);
-        win.comp
-            .set_txt_color(Color::from_argb_u8(ui.ctrl_opacity as u8, tr, tg, tb));
-        win.comp.set_edge_color(bg_col);
+        win.comp.set_txt_color(txt_col);
+        // 细边框同文字色（与按键浮窗一致）
+        win.comp.set_edge_color(txt_col);
         win.comp.set_show_edge(ui.gui_edge);
         win.comp.set_font_name(font.as_str());
         win.comp.set_font_size(ui.ctrl_text_size);
@@ -790,11 +803,16 @@ impl UiManager {
         // 宽度完全按内容自适应：不再按显示器边界截断，长路径允许窗口超出屏幕，
         // 保证文本不会被 elide 省略。12px 物理边距 + 2% 余量吸收不同引擎的字宽差异
         let w_phys = (text_w + (12.0 * scale).round() as i32 + text_w / 50).max(200);
-        // 高度与 Ctrl 状态窗一致：配置了 ctrlHeigth 用它，否则按字号自动
+        // 高度与 Ctrl 状态窗一致：配置了 ctrlHeigth 用它，否则精确测量 GDI 行高 + 上下 padding
         let h_phys = if ui.ctrl_height != 0 {
             (ui.ctrl_height as f32 * scale).round().max(1.0) as i32
         } else {
-            (font_size as f32 * scale * 1.8).round().max(1.0) as i32
+            let font_px = (font_size as f32 * scale).round().max(1.0) as i32;
+            let (_lines, line_h, _) =
+                crate::winutil::measure_text(&path, &font, font_px, ui.ctrl_text_bold, 0);
+            let text_h = if line_h > 0 { line_h } else { (font_px as f32 * 1.25).round() as i32 };
+            let pad_y = (5.0 * scale).round() as i32;
+            text_h + 2 * pad_y
         };
         let px = ui.active_app_show_x;
         let py = ui.active_app_show_y;

@@ -141,10 +141,23 @@ extern "C" fn draw_rect(this: &mut Object, _cmd: Sel, _dirty: NSRect) {
             let _: () = msg_send![path, fill];
         }
         if show_edge {
+            // 描边居中在路径上，直接用整块 bounds 会被视图裁掉一半；
+            // 内缩 0.5pt 让 1px 边框完整落在可视区内
+            let border_rect = NSRect::new(
+                NSPoint::new(0.5, 0.5),
+                NSSize::new(
+                    (bounds.size.width - 1.0).max(1.0),
+                    (bounds.size.height - 1.0).max(1.0),
+                ),
+            );
+            let border_path: id = msg_send![class!(NSBezierPath),
+                bezierPathWithRoundedRect: border_rect
+                xRadius: (corner - 0.5).max(0.0)
+                yRadius: (corner - 0.5).max(0.0)];
             let c = ns_color(edge);
             let _: () = msg_send![c, setStroke];
-            let _: () = msg_send![path, setLineWidth: 1.0f64];
-            let _: () = msg_send![path, stroke];
+            let _: () = msg_send![border_path, setLineWidth: 1.0f64];
+            let _: () = msg_send![border_path, stroke];
         }
         if label.is_empty() {
             return;
