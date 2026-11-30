@@ -18,32 +18,32 @@
         <n-card :style="myBorder.General ? 'border:1px #18a058 solid' : ''">
           {{ contentText.intro1 }}
           <n-list hoverable v-if="allConfig.common">
-            <n-list-item>{{ contentText.intro162 }}
+            <n-list-item>{{ contentText.intro162 }}<span class="var-tag">defaultLang</span>
               <template #suffix>
                 <n-select v-model:value="allConfig.common.defaultLang"
                   :options="[{ label: '中文', value: 'zh-CN' }, { label: 'English', value: 'en-US' }]" />
               </template>
             </n-list-item>
-            <n-list-item> {{ contentText.intro2 }}<n-dynamic-tags v-model:value="skipRecordRef" />
+            <n-list-item> {{ contentText.intro2 }}<span class="var-tag">skipRecord</span><n-dynamic-tags v-model:value="skipRecordRef" />
             </n-list-item>
-            <n-list-item><span>{{ contentText.intro7 }}</span>
+            <n-list-item><span>{{ contentText.intro7 }}</span><span class="var-tag">needShowKey</span>
               <div class="error">{{ contentText.intro214 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.needShowKey" />
               </template>
             </n-list-item>
-            <n-list-item v-show="allConfig.common.needShowKey">{{ contentText.intro215 }}
+            <n-list-item v-show="allConfig.common.needShowKey">{{ contentText.intro215 }}<span class="var-tag">showKeyOnlyWeb</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.showKeyOnlyWeb" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro194 }}
+            <n-list-item>{{ contentText.intro194 }}<span class="var-tag">needTraytip</span>
               <div class="intro">{{ contentText.intro15 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.needTraytip" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro195 }}
+            <n-list-item>{{ contentText.intro195 }}<span class="var-tag">joyMethod</span>
               <div class="intro">{{ contentText.intro15 }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.common.joyMethod" :options="[
@@ -52,73 +52,73 @@
                   { label: contentText.intro198, value: 2 /* 方案2，支持新手柄协议 win10以上，推荐*/ }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro55 }}
+            <n-list-item>{{ contentText.intro55 }}<span class="var-tag">skipShow</span>
               <n-dynamic-tags v-model:value="skipShowRef" />
             </n-list-item>
-            <n-list-item>{{ contentText.intro9 }}
+            <n-list-item>{{ contentText.intro9 }}<span class="var-tag">ctrlState</span>
               <div class="intro">{{ contentText.intro10 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.ctrlState" />
               </template>
             </n-list-item>
             <n-list-item>
-              {{ contentText.intro3 }}
+              {{ contentText.intro3 }}<span class="var-tag">skipCtrlKey</span>
               <div class="intro">{{ contentText.intro4 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.skipCtrlKey" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro8 }}
+            <n-list-item>{{ contentText.intro8 }}<span class="var-tag">needRecordKey</span>
               <div class="error">{{ contentText.intro214 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.needRecordKey" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro6 }}
+            <n-list-item>{{ contentText.intro6 }}<span class="var-tag">recordMouseMove</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.recordMouseMove" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro5 }}
+            <n-list-item>{{ contentText.intro5 }}<span class="var-tag">showMouseEvent</span>
               <template #suffix>
                 <n-select v-model:value="allConfig.common.showMouseEvent" :options="[{ label: contentText.intro63, value: 0 /* 00 高位表示显示，低位表示记录 */ }, { label: contentText.intro64, value: 1 /*01*/ },
                 { label: contentText.intro65, value: 2 /*10*/ }, { label: contentText.intro66, value: 3 /*10*/ }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro11 }}
+            <n-list-item>{{ contentText.intro11 }}<span class="var-tag">serverPort</span>
               <div class="intro">{{ contentText.intro15 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.serverPort" :min="80" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro179 }}
+            <n-list-item>{{ contentText.intro179 }}<span class="var-tag">monitorProc</span>
               <template #suffix>
                 <n-input v-model:value="allConfig.common.monitorProc" type="text" :placeholder="contentText.intro13" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro12 }}
+            <n-list-item>{{ contentText.intro12 }}<span class="var-tag">activeWindowProc</span>
               <template #suffix>
                 <n-input v-model:value="allConfig.common.activeWindowProc" type="text"
                   :placeholder="contentText.intro13" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro14 }}
+            <n-list-item>{{ contentText.intro14 }}<span class="var-tag">hotkey4Show</span>
               <div class="intro">{{ contentText.keyIntro }}</div>
               <template #suffix>
                 <n-input v-model:value="allConfig.common.hotkey4Show" type="text" :placeholder="contentText.intro16" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro131 }}
+            <n-list-item>{{ contentText.intro131 }}<span class="var-tag">maxKeypressCount</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.maxKeypressCount" :min="1" :max="500" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro132 }}
+            <n-list-item>{{ contentText.intro132 }}<span class="var-tag">maxCtrlpressCount</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.maxCtrlpressCount" :min="1" :max="500" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro134 }}
+            <n-list-item>{{ contentText.intro134 }}<span class="var-tag">remoteType</span>
               <div class="error" v-if="allConfig.common.remoteType != 0">{{ contentText.intro139 }}
                 <div v-for="(link, index) in IPlinks" :key="index"> <a :href="link" target="blank">{{ link }}</a></div>
               </div>
@@ -127,73 +127,73 @@
                 { label: contentText.intro137, value: 2 /*10*/ }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro133 }}
+            <n-list-item>{{ contentText.intro133 }}<span class="var-tag">autoSave2Db</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.autoSave2Db" :min="10" :max="7200" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro140 }}
+            <n-list-item>{{ contentText.intro140 }}<span class="var-tag">hideInWinPwd</span>
               <div class="intro">{{ contentText.intro141 }}</div>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.hideInWinPwd" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro155 }}
+            <n-list-item>{{ contentText.intro155 }}<span class="var-tag">statProcInfo</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.statProcInfo" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro174 }}
+            <n-list-item>{{ contentText.intro174 }}<span class="var-tag">activeAppShow</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.activeAppShow" />
               </template>
             </n-list-item>
             <div v-show="allConfig.common.activeAppShow">
-              <n-list-item>{{ contentText.intro175 }}
+              <n-list-item>{{ contentText.intro175 }}<span class="var-tag">activeAppShowX</span>
                 <template #suffix>
                   <n-input-number v-model:value="allConfig.dialog.activeAppShowX" />
                 </template>
               </n-list-item>
-              <n-list-item>{{ contentText.intro176 }}
+              <n-list-item>{{ contentText.intro176 }}<span class="var-tag">activeAppShowY</span>
                 <template #suffix>
                   <n-input-number v-model:value="allConfig.dialog.activeAppShowY" />
                 </template>
               </n-list-item>
             </div>
-            <n-list-item>{{ contentText.intro184 }}
+            <n-list-item>{{ contentText.intro184 }}<span class="var-tag">preAppNameEnable</span>
               <template #suffix>
                 <n-switch v-model:value="allConfig.common.preAppNameEnable" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item v-show="allConfig.common.preAppNameEnable">{{ contentText.intro148 }}
+            <n-list-item v-show="allConfig.common.preAppNameEnable">{{ contentText.intro148 }}<span class="var-tag">preAppNameList</span>
               <n-dynamic-input v-model:value="preAppNameListRef" preset="pair" :key-placeholder="contentText.intro146"
                 :value-placeholder="contentText.intro185" />
             </n-list-item>
-            <n-list-item>{{ contentText.intro192 }}
+            <n-list-item>{{ contentText.intro192 }}<span class="var-tag">recordHistoryMax</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.recordHistoryMax" :min="0" :max="200" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro207 }}
+            <n-list-item>{{ contentText.intro207 }}<span class="var-tag">shareDbHour</span>
               <div class="intro">{{ contentText.intro207_1 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.shareDbHour" :min="0" :max="24" :step="0.5" />
               </template>
             </n-list-item>
             <div v-if="allConfig.common.shareDbHour > 0">
-              <n-list-item>{{ contentText.intro205 }}
+              <n-list-item>{{ contentText.intro205 }}<span class="var-tag">shareDbPath</span>
                 <template #suffix>
                   <n-input v-model:value="allConfig.common.shareDbPath" style="min-width: 500px" type="text"
                     :placeholder="contentText.intro205_1" />
                 </template>
               </n-list-item>
-              <n-list-item>{{ contentText.intro206 }}
+              <n-list-item>{{ contentText.intro206 }}<span class="var-tag">shareDbName</span>
                 <template #suffix>
                   <n-input v-model:value="allConfig.common.shareDbName" type="text"
                     :placeholder="contentText.intro206_1" />
                 </template>
               </n-list-item>
-              <n-list-item>{{ contentText.intro208 }}
+              <n-list-item>{{ contentText.intro208 }}<span class="var-tag">shareDbExec</span>
                 <template #suffix>
                   <n-input v-model:value="allConfig.common.shareDbExec" style="min-width: 500px" type="text"
                     :placeholder="contentText.intro208_1" />
@@ -216,185 +216,185 @@
         <n-card :style="myBorder.KeyUI ? 'border:1px #18a058 solid' : ''">
           <h4>{{ contentText.intro17 }}</h4>
           <n-list hoverable v-if="allConfig.dialog">
-            <n-list-item>{{ contentText.intro44 }}<div :class="screenInfo.length > 0 ? 'intro' : 'error'">{{
+            <n-list-item>{{ contentText.intro44 }}<span class="var-tag">guiMonitorNum</span><div :class="screenInfo.length > 0 ? 'intro' : 'error'">{{
               screenInfo.length > 0 ? contentText.intro45 : contentText.intro72 }}
                 {{ screenInfo[allConfig.dialog.guiMonitorNum] }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.guiMonitorNum" :options="screenNum" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro18 }}
+            <n-list-item>{{ contentText.intro18 }}<span class="var-tag">guiWidth</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiWidth" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro189 }}<div class="intro">{{ contentText.intro190 }}</div>
+            <n-list-item>{{ contentText.intro189 }}<span class="var-tag">guiRadius</span><div class="intro">{{ contentText.intro190 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiRadius" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro19 }}<div class="intro">{{ contentText.intro20 }}</div>
+            <n-list-item>{{ contentText.intro19 }}<span class="var-tag">guiHeigth</span><div class="intro">{{ contentText.intro20 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiHeigth" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro21 }}
+            <n-list-item>{{ contentText.intro21 }}<span class="var-tag">guiBgcolor</span>
               <template #suffix>
                 <n-color-picker v-model:value="guiBgcolorRef" :modes="['hex']"
                   @update:value="(newValue) => handleUpdateColor(newValue, 0)" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro188 }}
+            <n-list-item>{{ contentText.intro188 }}<span class="var-tag">guiBgTrans</span>
               <template #suffix>
                 <n-switch v-model:value="allConfig.dialog.guiBgTrans" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro22 }}<div class="intro">{{ contentText.intro23 }}</div>
+            <n-list-item>{{ contentText.intro22 }}<span class="var-tag">guiTrans</span><div class="intro">{{ contentText.intro23 }}</div>
               <template #suffix>
                 <n-switch v-model:value="allConfig.dialog.guiTrans" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro24 }}<div class="intro">{{ contentText.intro25 }}</div>
+            <n-list-item>{{ contentText.intro24 }}<span class="var-tag">guiTextFont</span><div class="intro">{{ contentText.intro25 }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.guiTextFont" :options="allFontRef" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro26 }}
+            <n-list-item>{{ contentText.intro26 }}<span class="var-tag">guiTextSize</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiTextSize" :min="1" :max="100" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro27 }}
+            <n-list-item>{{ contentText.intro27 }}<span class="var-tag">guiTextWeight</span>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.guiTextWeight"
                   :options="[{ label: contentText.intro67, value: 'norm' }, { label: contentText.intro68, value: 'bold' }, { label: contentText.intro69, value: 'italic' },
                   { label: contentText.intro70, value: 'strike' }, { label: contentText.intro71, value: 'underline' }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro28 }}
+            <n-list-item>{{ contentText.intro28 }}<span class="var-tag">guiTextColor</span>
               <template #suffix>
                 <n-color-picker v-model:value="guiTextColorRef" :show-alpha="false" :modes="['hex']"
                   @update:value="(newValue) => handleUpdateColor(newValue, 2)" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro29 }}
+            <n-list-item>{{ contentText.intro29 }}<span class="var-tag">guiLife</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiLife" :step="100" :min="10" :max="100000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro191 }}
+            <n-list-item>{{ contentText.intro191 }}<span class="var-tag">guiFadeMs</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiFadeMs" :step="20" :min="0" :max="10000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro30 }}
+            <n-list-item>{{ contentText.intro30 }}<span class="var-tag">guiInterval</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiInterval" :step="100" :min="10" :max="100000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro31 }}<div class="intro">{{ contentText.intro32 }}</div>
+            <n-list-item>{{ contentText.intro31 }}<span class="var-tag">guiPos</span><div class="intro">{{ contentText.intro32 }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.guiPos"
                   :options="[{ label: contentText.intro33, value: 'TL' }, { label: contentText.intro34, value: 'TR' }, { label: contentText.intro35, value: 'BL' }, { label: contentText.intro36, value: 'BR' }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro37 }}<div class="intro">{{ contentText.intro38 }}</div>
+            <n-list-item>{{ contentText.intro37 }}<span class="var-tag">guiPosXY</span><div class="intro">{{ contentText.intro38 }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.guiPosXY"
                   :options="[{ label: 'X', value: 'X' }, { label: 'Y', value: 'Y' }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro39 }}<div class="intro">{{ contentText.intro40 }}</div>
+            <n-list-item>{{ contentText.intro39 }}<span class="var-tag">guiPosOffsetX</span><div class="intro">{{ contentText.intro40 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiPosOffsetX" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro41 }}<div class="intro">{{ contentText.intro42 }}</div>
+            <n-list-item>{{ contentText.intro41 }}<span class="var-tag">guiPosOffsetY</span><div class="intro">{{ contentText.intro42 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiPosOffsetY" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro43 }}
+            <n-list-item>{{ contentText.intro43 }}<span class="var-tag">guiDpiscale</span>
               <template #suffix>
                 <n-switch v-model:value="allConfig.dialog.guiDpiscale" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro46 }}
+            <n-list-item>{{ contentText.intro46 }}<span class="var-tag">guiMargin</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.guiMargin" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro47 }}
+            <n-list-item>{{ contentText.intro47 }}<span class="var-tag">guiEdge</span>
               <template #suffix>
                 <n-switch v-model:value="allConfig.dialog.guiEdge" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro48 }}
+            <n-list-item>{{ contentText.intro48 }}<span class="var-tag">txtSplit</span>
               <template #suffix>
                 <n-input v-model:value="allConfig.dialog.txtSplit" type="text" :placeholder="contentText.intro49" />
               </template>
             </n-list-item>
-            <n-list-item><span>{{ contentText.intro217 }}</span>
+            <n-list-item><span>{{ contentText.intro217 }}</span><span class="var-tag">mergeChar</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.dialog.mergeChar" />
               </template>
             </n-list-item>
             <h4>{{ contentText.intro50 }}</h4>
-            <n-list-item>{{ contentText.intro51 }}
+            <n-list-item>{{ contentText.intro51 }}<span class="var-tag">ctrlX</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlX" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro52 }}
+            <n-list-item>{{ contentText.intro52 }}<span class="var-tag">ctrlY</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlY" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro18 }}
+            <n-list-item>{{ contentText.intro18 }}<span class="var-tag">ctrlWidth</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlWidth" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro19 }}<div class="intro">{{ contentText.intro20 }}</div>
+            <n-list-item>{{ contentText.intro19 }}<span class="var-tag">ctrlHeight</span><div class="intro">{{ contentText.intro20 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlHeight" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro189 }}<div class="intro">{{ contentText.intro190 }}</div>
+            <n-list-item>{{ contentText.intro189 }}<span class="var-tag">ctrlRadius</span><div class="intro">{{ contentText.intro190 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlRadius" :min="0" :max="65535" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro21 }}
+            <n-list-item>{{ contentText.intro21 }}<span class="var-tag">ctrlBgcolor</span>
               <template #suffix>
                 <n-color-picker v-model:value="ctrlBgcolorRef" :modes="['hex']"
                   @update:value="(newValue) => handleUpdateColor(newValue, 1)" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro24 }}<div class="intro">{{ contentText.intro25 }}</div>
+            <n-list-item>{{ contentText.intro24 }}<span class="var-tag">ctrlTextFont</span><div class="intro">{{ contentText.intro25 }}</div>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.ctrlTextFont" :options="allFontRef" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro53 }}
+            <n-list-item>{{ contentText.intro53 }}<span class="var-tag">ctrlTextSize</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.dialog.ctrlTextSize" :min="1" :max="100" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro27 }}
+            <n-list-item>{{ contentText.intro27 }}<span class="var-tag">ctrlTextWeight</span>
               <template #suffix>
                 <n-select v-model:value="allConfig.dialog.ctrlTextWeight"
                   :options="[{ label: contentText.intro67, value: 'norm' }, { label: contentText.intro68, value: 'bold' }, { label: contentText.intro69, value: 'italic' },
                   { label: contentText.intro70, value: 'strike' }, { label: contentText.intro71, value: 'underline' }]" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro28 }}
+            <n-list-item>{{ contentText.intro28 }}<span class="var-tag">ctrlTextColor</span>
               <template #suffix>
                 <n-color-picker v-model:value="ctrlTextColorRef" :show-alpha="false" :modes="['hex']"
                   @update:value="(newValue) => handleUpdateColor(newValue, 3)" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro54 }}
+            <n-list-item>{{ contentText.intro54 }}<span class="var-tag">ctrlList</span>
               <n-dynamic-tags v-model:value="ctrlListRef" />
             </n-list-item>
           </n-list>
@@ -404,72 +404,72 @@
         <n-card :style="myBorder.StatPara ? 'border:1px #18a058 solid' : ''">
           {{ contentText.intro56 }}
           <n-list hoverable>
-            <n-list-item>{{ contentText.intro169 }}
+            <n-list-item>{{ contentText.intro169 }}<span class="var-tag">minuteKeepDays</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.minuteKeepDays" :min="1" :max="30" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro163 }}<div class="intro">{{ contentText.intro164 }}</div>
+            <n-list-item>{{ contentText.intro163 }}<span class="var-tag">autoBackupDays</span><div class="intro">{{ contentText.intro164 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.autoBackupDays" :min="0" :max="360" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro57 }}<div class="intro">{{ contentText.intro58 }}</div>
+            <n-list-item>{{ contentText.intro57 }}<span class="var-tag">screenSize</span><div class="intro">{{ contentText.intro58 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.screenSize" :min="1" :max="1000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro59 }}<div class="intro">{{ contentText.intro60 }}</div>
+            <n-list-item>{{ contentText.intro59 }}<span class="var-tag">mouseDPI</span><div class="intro">{{ contentText.intro60 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.mouseDPI" :step="100" :min="100" :max="100000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro161 }}
+            <n-list-item>{{ contentText.intro161 }}<span class="var-tag">refreshTodayMs</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.refreshTodayMs" :step="1000" :min="100" :max="300000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro172 }}
+            <n-list-item>{{ contentText.intro172 }}<span class="var-tag">afterClickTodayMs</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.afterClickTodayMs" :step="1000" :min="100" :max="300000" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro180 }}
+            <n-list-item>{{ contentText.intro180 }}<span class="var-tag">allKeySwitch</span>
               <template #suffix>
                 <n-switch v-model:value="dataSetting.allKeySwitch" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro143 }}
+            <n-list-item>{{ contentText.intro143 }}<span class="var-tag">mergeControl</span>
               <template #suffix>
                 <n-switch v-model:value="dataSetting.mergeControl" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro151 }}
+            <n-list-item>{{ contentText.intro151 }}<span class="var-tag">fillDate</span>
               <template #suffix>
                 <n-switch v-model:value="dataSetting.fillDate" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro118 }}
+            <n-list-item>{{ contentText.intro118 }}<span class="var-tag">topN</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.topN" :min="3" :max="200" />
               </template>
             </n-list-item>
-            <n-list-item>{{ contentText.intro145 }}
+            <n-list-item>{{ contentText.intro145 }}<span class="var-tag">appTopN</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.appTopN" :min="1" :max="200" />
               </template>
             </n-list-item>
 
-            <n-list-item>{{ contentText.intro158 }}
+            <n-list-item>{{ contentText.intro158 }}<span class="var-tag">mergeAppName</span>
               <template #suffix>
                 <n-switch v-model:value="dataSetting.mergeAppName" :round="false" />
               </template>
             </n-list-item>
-            <n-list-item v-show="dataSetting.mergeAppName">{{ contentText.intro148 }}
+            <n-list-item v-show="dataSetting.mergeAppName">{{ contentText.intro148 }}<span class="var-tag">appNameList</span>
               <n-dynamic-input v-model:value="appNameListRef" preset="pair" :key-placeholder="contentText.intro146"
                 :value-placeholder="contentText.intro147" />
             </n-list-item>
-            <n-list-item>{{ contentText.intro99 }}<div class="intro" style="white-space: pre-line;">{{
+            <n-list-item>{{ contentText.intro99 }}<span class="var-tag">keymap</span><div class="intro" style="white-space: pre-line;">{{
               contentText.intro100 }}</div>
               <div class="error"> {{ keyboardDetail }} </div>
               <template #suffix>

@@ -1,3 +1,16 @@
+.var-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #606266;
+  background: #f0f2f5;
+  border: 1px solid #dcdfe6;
+  border-radius: 3px;
+  padding: 0 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+  user-select: all;
+}
+
 .intro {
   font-size: smaller;
   color: #2080f0;

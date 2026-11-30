@@ -63,7 +63,8 @@ function clearTimeout() {
 }
 
 // 根据 宽度和位置确定初始位置
-function getInitPos(editHeight) {
+// actualWidth 为实际渲染宽度（guiWidth=0 时需要先测量）；有值时优先用它
+function getInitPos(editHeight, actualWidth) {
     // 方向根据 guiPos 和 guiPosXY 决定 guiPosOffsetX: 0, guiPosOffsetY: -50,
     // 默认 TL
     let guiX = winOpt.guiPosOffsetX
@@ -71,16 +72,19 @@ function getInitPos(editHeight) {
 
     let width = newMonitor[globalMonitor - 1].Width
     let height = newMonitor[globalMonitor - 1].Height
+    // 右侧对齐需要知道弹窗实际宽度：优先用传入的 actualWidth（测量值），
+    // 否则退回到 winOpt.guiWidth（固定宽度模式）
+    let popupWidth = (actualWidth != null && actualWidth > 0) ? actualWidth : winOpt.guiWidth
     // 此处坐标需要转换为不同屏幕的，每个屏幕默认起始点为 0 0
     switch (winOpt.guiPos) {
         case 'TR':
-            guiX = guiX + width - winOpt.guiWidth
+            guiX = guiX + width - popupWidth
             break;
         case 'BL':
             guiY = guiY + height - editHeight
             break;
         case 'BR':
-            guiX = guiX + width - winOpt.guiWidth
+            guiX = guiX + width - popupWidth
             guiY = guiY + height - editHeight
             break;
     }
@@ -142,7 +146,9 @@ function showCtrl() {
     let scale = globalScale
     // 需要根据参数创建 guiWidth: 240, guiHeigth: 0, guiBgcolor: "8611AA", guiBgTrans: 0, guiTrans: 1, guiOpacity: 38, guiTextFont: "Verdana", guiTextSize: 26, guiTextWeight: "bold", guiTextColor: "FFEE00",
     newDiv.textContent = '';
-    newDiv.style.width = winOpt.ctrlWidth * scale + 'px';
+    if (winOpt.ctrlWidth > 0) {
+        newDiv.style.width = winOpt.ctrlWidth * scale + 'px';
+    }
     if (winOpt.ctrlHeight > 0) {
         newDiv.style.height = winOpt.ctrlHeight * scale + 'px';
     }
@@ -260,7 +266,9 @@ function createNewTxt(text) {
         newDiv.style.border = '1px solid'
     }
     newDiv.style.textAlign = "left"
-    newDiv.style.width = winOpt.guiWidth * scale + 'px';
+    if (winOpt.guiWidth > 0) {
+        newDiv.style.width = winOpt.guiWidth * scale + 'px';
+    }
     newDiv.style.borderRadius = winOpt.guiRadius * scale + 'px';
     newDiv.style.fontSize = winOpt.guiTextSize * scale + 'px';
     newDiv.style.fontFamily = winOpt.guiTextFont
@@ -288,10 +296,16 @@ function createNewTxt(text) {
     newDiv.style.fontWeight = winOpt.guiTextWeight
     newDiv.style.color = '#' + winOpt.guiTextColor
 
-    let { guiX, guiY } = getInitPos(editHeight)
+    // 先 append 到 DOM，让浏览器布局出自然宽度（guiWidth=0 自适应模式）
+    objContainer.appendChild(newDiv);
+    // 测量实际渲染宽度，并换算回监视器坐标系（未缩放）
+    let actualWidth = (winOpt.guiWidth > 0)
+        ? winOpt.guiWidth
+        : Math.round(newDiv.offsetWidth / scale);
+
+    let { guiX, guiY } = getInitPos(editHeight, actualWidth)
     newDiv.style.top = guiY * scale + 'px'
     newDiv.style.left = guiX * scale + 'px'
-    objContainer.appendChild(newDiv);
     const existingDivs = objContainer.querySelectorAll('.demo-new-div');
     existingDivs.forEach(div => {
         if (div !== newDiv) {
