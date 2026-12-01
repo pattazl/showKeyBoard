@@ -22,7 +22,7 @@
         <n-select v-model:value="endDate" :options="historyDate" @update:value="handleUpdateValue" />
       </n-space>
       <n-alert v-if="firstUpdate" type="warning">{{ contentText.intro178 }}</n-alert>
-      <n-alert v-if="!firstUpdate && beginDate == 0" type="error">{{ contentText.intro177 }}</n-alert>
+      <n-alert v-if="!firstUpdate && !wsOk" type="error">{{ contentText.intro177 }}</n-alert>
       <div @click="getClickTime">
         <n-card id="intro86" :title="contentText.intro86 + contentText.intro142 + updateTime">
           <div id="main1" style="height: 500px; min-width: 800px;width:95%;"></div>
@@ -132,8 +132,8 @@ import { LabelLayout, UniversalTransition } from 'echarts/features';
 // 引入 Canvas 渲染器，注意引入 CanvasRenderer 或者 SVGRenderer 是必须的一步
 import { CanvasRenderer } from 'echarts/renderers';
 import {
-  setWS, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax, deepCopy, dateFormat, timeFormat, addExtListener, exportToText
-  , showFinger, fingerOption, setLangContent
+  setWS, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax, deepCopy, dateFormat, timeFormat, addExtListener, removeExtListener, exportToText
+  , showFinger, fingerOption, setLangContent, isWSOpen
 } from '@/common';
 import content from '../../content.js';
 import { setMinuteEcharts, getMinuteOption, appInfoList, showAppDuration } from './Minute';
@@ -452,6 +452,20 @@ export default defineComponent({
       }
     }
     let firstUpdate = ref(true); // 用于控制第一次显示时没有延时，其他均有延时显示
+    const wsOk = ref(true); // WebSocket 是否正常，只有真正断连才提示“通讯异常”
+    let wsDownSince = 0, wsCheckInterval = null;
+    // 连接状态巡检：断开超过 5 秒才报错，给自动重连留出时间，避免误报闪烁
+    function startWsWatch() {
+      wsCheckInterval = setInterval(function () {
+        if (isWSOpen()) {
+          wsDownSince = 0
+          wsOk.value = true
+        } else {
+          if (wsDownSince == 0) wsDownSince = Date.now()
+          wsOk.value = (Date.now() - wsDownSince) < 5000
+        }
+      }, 1000)
+    }
     // 显示剩余按键
     const leftKeySwitch = ref(store.data.dataSetting.mergeControl);
     const leftAllKeySwitch = ref(store.data.dataSetting.allKeySwitch);
@@ -562,6 +576,10 @@ export default defineComponent({
     }
     let currMsg = ''
     function updateKeyData(msg) {
+      // 只接受统计数据；握手/心跳等非数据消息不能参与解析，也不能用来切换“通讯中”状态
+      if (typeof msg !== 'string' || msg.indexOf('{"') != 0) {
+        return;
+      }
       currMsg = msg; // 更新最新的数据
       // 不必每次都刷新数据，可以时间间隔可以为1秒
       let ms = store.data.dataSetting.refreshTodayMs;
@@ -572,8 +590,7 @@ export default defineComponent({
         }, ms);  // refreshTodayMs
       }
       if (firstUpdate.value) {
-        updateKeyDataCore() // 先立刻执行增强用户体验
-        firstUpdate.value = false
+        updateKeyDataCore() // 先立刻执行增强用户体验；拿到有效数据后才结束“通讯中”
       }
     }
     function updateKeyDataCore() {
@@ -590,11 +607,17 @@ export default defineComponent({
       let keyStatHash = JSON.parse(msg)
       // 设置下拉选择
       if (currTick == 0) {
-        currTick = keyStatHash.tick; // 更新当前的tick
+        let tick = Number(keyStatHash.tick)
+        if (!(tick > 0)) {
+          // tick=0 表示服务端当前没有有效统计数据（例如刚归档），保持“通讯中”，不能当成通讯异常
+          return
+        }
+        currTick = tick; // 更新当前的tick
         getTodayData(historyDate.value, contentText.value)
         beginDate.value = currTick
         endDate.value = currTick
       }
+      firstUpdate.value = false
       keyStatHash = getRealStatHash(keyStatHash, beginDate.value, endDate.value)
       if (keyStatHash['updateTime'] != null) {
         try {
@@ -718,12 +741,19 @@ export default defineComponent({
       optionArr = [option, option2, ...arr, ...fingerOption];
       // console.log(optionArr)
       setWS(updateKeyData)
+      startWsWatch() // 监听连接状态，只有真正断连才提示通讯异常
       setupMinuteData() // 启动定时获取分钟信息
       detectClickMsg() //启动检查提示框显示
       addExtListener(myChartArr);
     })
     onUnmounted(() => {
-      closeWS()
+      // 必须带上自己的回调：其它页面可能还持有连接，wsRefs 不归零时
+      // 内部不会清空回调列表，不传就会留下陈旧回调继续接收消息。
+      closeWS(updateKeyData)
+      if (wsCheckInterval != null) {
+        clearInterval(wsCheckInterval)
+        wsCheckInterval = null;
+      }
       if (minuteDataInterval != null) {
         clearInterval(minuteDataInterval)
         minuteDataInterval = null;
@@ -732,6 +762,15 @@ export default defineComponent({
         clearInterval(clickInterval)
         messageReactive?.destroy()
       }
+      // 延迟刷新的定时器不清理会在页面卸载后操作已销毁的图表
+      if (updateFlag != null) {
+        clearTimeout(updateFlag)
+        updateFlag = null
+      }
+      // 释放图表与全局引用，避免页面切换后旧实例常驻内存
+      myChartArr.forEach(c => c.dispose())
+      myChartArr = []
+      removeExtListener()
     })
     watch(() => store.myTheme, (newValue, oldValue) => {
       domNameArr.forEach((x, i) => {
@@ -823,6 +862,7 @@ export default defineComponent({
       appListData,
       store,
       firstUpdate,
+      wsOk,
       exportToText,
       mouseFinger,
       onMouseFingerChange

@@ -503,6 +503,8 @@ pub async fn upload_data_core(state: &AppState, data: serde_json::Value) {
         }
         // 3. preData = data
         sg.pre_data = data.clone();
+        // 保留一份带有效 tick 的快照，供 WebSocket 新连接回推（preData 会被归档置零）
+        sg.last_data = data.clone();
     }
     if let Some(mut pre) = to_save {
         insert_data_fun(state, &db_path, &mut pre).await;

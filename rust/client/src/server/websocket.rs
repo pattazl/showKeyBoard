@@ -139,10 +139,22 @@ async fn handle_client_payload(
 
     if *client_type == WEB_CLIENT_FLAG {
         // Web 端的链接，发送消息给客户端用于刷新界面（Node.js: ws.send(JSON.stringify(preData))）
+        // preData 在归档后 tick 会被置 0，此时优先回推最近一次有效快照，
+        // 否则新打开的页面会拿到 tick=0 而被误判为“通讯异常”。
         let pre_data_str = {
             let s = state.read().await;
-            serde_json::to_string(&s.pre_data).unwrap_or_default()
+            let pre_tick = s.pre_data.get("tick").and_then(|v| v.as_i64()).unwrap_or(0);
+            let snap = if pre_tick > 0 {
+                s.pre_data.clone()
+            } else {
+                let last_tick = s.last_data.get("tick").and_then(|v| v.as_i64()).unwrap_or(0);
+                if last_tick > 0 { s.last_data.clone() } else { s.pre_data.clone() }
+            };
+            serde_json::to_string(&snap).unwrap_or_default()
         };
+        if pre_data_str.is_empty() {
+            return true;
+        }
         if socket.send(Message::Text(pre_data_str.into())).await.is_err() {
             return false;
         }

@@ -86,6 +86,24 @@ function splitArr(str) {
 let socket = null
 let wsCallbacks = [] // 统计数据回调（Today 等页面）
 let wsRefs = 0       // 引用计数：多个页面共用一个连接
+let wsConnected = false  // 当前是否已连上（供页面判断通讯状态，避免误报）
+let wsReconnectTimer = null
+const WS_RECONNECT_MS = 2000
+
+// WebSocket 是否处于已连接状态
+function isWSOpen() {
+  return wsConnected && socket != null && socket.readyState === WebSocket.OPEN
+}
+
+function scheduleReconnect() {
+  if (wsRefs <= 0 || wsReconnectTimer != null) {
+    return
+  }
+  wsReconnectTimer = setTimeout(() => {
+    wsReconnectTimer = null
+    ensureSocket()
+  }, WS_RECONNECT_MS)
+}
 
 function ensureSocket() {
   if (socket != null) {
@@ -97,8 +115,8 @@ function ensureSocket() {
   // 监听连接成功事件
   socket.onopen = () => {
     console.log('Connected to WebSocket server');
-
-    // 发送消息给服务器
+    wsConnected = true
+    // 发送消息给服务器，服务端会回推最新的统计数据快照
     socket.send('Hello, Server!');
   };
 
@@ -118,22 +136,44 @@ function ensureSocket() {
         // 非 JSON，按普通数据消息处理
       }
     }
-    wsCallbacks.forEach(cb => cb(message))
+    // 单个回调异常不能影响其它页面（例如已卸载页面的图表已 dispose）
+    wsCallbacks.forEach(cb => {
+      try {
+        cb(message)
+      } catch (e) {
+        console.error('ws callback error:', e)
+      }
+    })
   };
 
-  // 监听连接关闭事件
+  socket.onerror = () => {
+    // 具体错误码没有参考价值，统一交给 onclose 触发重连
+    if (socket != null) {
+      try { socket.close() } catch (e) { }
+    }
+  };
+
+  // 监听连接关闭事件：客户端重启 / 休眠唤醒 / 网络抖动都会走到这里，
+  // 自动重连，避免页面一直停在“客户端通讯异常”。
   socket.onclose = () => {
     console.log('Disconnected from WebSocket server');
+    wsConnected = false
     socket = null
+    scheduleReconnect()
   };
 }
 
 function setWS(callback) {
   wsRefs++
-  if (typeof callback === 'function') {
+  if (typeof callback === 'function' && wsCallbacks.indexOf(callback) === -1) {
     wsCallbacks.push(callback)
   }
   ensureSocket()
+  // 连接可能已被其它页面建立（未新建），此时不会再触发 onopen，
+  // 主动发一次握手让服务端回推最新快照，避免新页面一直等不到首帧数据。
+  if (socket != null && socket.readyState === WebSocket.OPEN) {
+    try { socket.send('Hello, Server!') } catch (e) { }
+  }
 }
 
 // 只保活连接（用于监听配置同步事件，不消费统计数据）
@@ -150,9 +190,17 @@ function closeWS(callback = null) {
     }
   }
   wsRefs = Math.max(0, wsRefs - 1)
-  if (wsRefs === 0 && socket != null) {
-    socket.close()
-    socket = null
+  if (wsRefs === 0) {
+    // 页面全部卸载：结束重连并关闭连接
+    if (wsReconnectTimer != null) {
+      clearTimeout(wsReconnectTimer)
+      wsReconnectTimer = null
+    }
+    if (socket != null) {
+      socket.close()
+      socket = null
+    }
+    wsConnected = false
     wsCallbacks = []
   }
 }
@@ -340,6 +388,8 @@ const timeFormat = 'YYYY-MM-DD HH:mm:ss.SSS'
 
 // 额外window的绑定事件
 function addExtListener(chartArr) {
+  // 每次页面挂载重新计数，避免上一页无拖动元素时把重试次数用尽
+  dragRetry = 0
   // 时间框可拖动
   addDragFixedSelect();
   // 调整窗口大小
@@ -349,42 +399,67 @@ function addExtListener(chartArr) {
 }
 // window 调整窗口
 let lastChartArr = [] // 保存当前 echarts 清单
+let resizeBound = false
 function winResizeCore() {
-  // console.log('winResizeCore')
   // 调用 ECharts 提供的 resize 方法，动态重绘图表
   lastChartArr?.forEach(x => {
-    x.resize()
+    // 页面已卸载时图表可能已被 dispose，跳过避免报错
+    if (x != null && (typeof x.isDisposed !== 'function' || !x.isDisposed())) {
+      x.resize()
+    }
   })
 }
 function winResize(chartArr) {
-  if (lastChartArr?.length == 0) {
+  // 全局 resize 只绑定一次，否则每次进入数据页都会重复注册
+  if (!resizeBound) {
     window.addEventListener('resize', winResizeCore);
+    resizeBound = true
   }
   lastChartArr = chartArr
+}
+// 页面卸载时调用：释放对已销毁图表/DOM 的引用，避免 resize 访问旧实例
+function removeExtListener() {
+  lastChartArr = []
+  dragDiv = null
+  isDragging = false
 }
 // 以下为拖动时间选项
 var isDragging = false;
 var offset = { x: 0, y: 0 };
+var dragDiv: HTMLElement | null = null; // 当前页面的拖动容器，卸载时清空
+var dragDocBound = false;
+var dragRetry = 0;
+function bindDragDoc() {
+  if (dragDocBound) return;
+  dragDocBound = true;
+  document.addEventListener('mousemove', function (event: any) {
+    if (!isDragging || dragDiv == null) return;
+    dragDiv.style.left = (event.clientX - offset.x) + 'px';
+    dragDiv.style.top = (event.clientY - offset.y) + 'px';
+  });
+  document.addEventListener('mouseup', function (event) {
+    isDragging = false;
+  });
+}
 function addDragFixedSelect() {
   var mySpan = document.querySelector('#fixedSpan') as HTMLElement;
   var myDiv = document.querySelector('.fixedSelect>div:first-child>div:first-child') as HTMLElement;
   if (mySpan == null || myDiv == null) {
-    setTimeout(addExtListener, 1000)
+    // 元素可能还没渲染完成，有限次重试；避免页面卸载后定时器一直跑
+    if (dragRetry < 5) {
+      dragRetry++
+      setTimeout(addDragFixedSelect, 1000)
+    }
     return;
   }
+  dragRetry = 0
+  dragDiv = myDiv
+  bindDragDoc()
+  // mousedown 绑定在当前页面的 span 上，节点随页面卸载被回收，不会累积
   mySpan.addEventListener('mousedown', function (event: any) {
     isDragging = true;
     offset.x = event.offsetX;
     offset.y = event.offsetY;
-  });
-  document.addEventListener('mousemove', function (event: any) {
-    if (isDragging) {
-      myDiv.style.left = (event.clientX - offset.x) + 'px';
-      myDiv.style.top = (event.clientY - offset.y) + 'px';
-    }
-  });
-  document.addEventListener('mouseup', function (event) {
-    isDragging = false;
   });
 }
 // 获取备份数据源清单
@@ -811,9 +886,9 @@ function updateMouseMap(config: any) {
   }
 }
 export {
-  deepCopy, ajax, splitArr, str2Type, setWS, openWS, closeWS, arrRemove, getHistory, getServer,
+  deepCopy, ajax, splitArr, str2Type, setWS, openWS, closeWS, isWSOpen, arrRemove, getHistory, getServer,
   getKeyDesc, showLeftKey, railStyle, showAppChart, appPath2Name,
-  dateFormat, timeFormat, addExtListener, getDbs, setDbSel, minute2Hour, exportToText,
+  dateFormat, timeFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour, exportToText,
   showFinger, fingerOption, setLangContent, updateFingerMap, updateMouseMap,
   defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap
 }

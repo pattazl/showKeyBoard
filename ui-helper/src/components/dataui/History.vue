@@ -125,7 +125,7 @@
 <script lang="ts">
 import { useAustinStore } from '../../App.vue'
 import dayjs from 'dayjs'
-import { defineComponent, onMounted, PropType, ref, computed, h, watch } from 'vue'
+import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch } from 'vue'
 import { useMessage, NTag } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
@@ -147,7 +147,7 @@ import { MinuteType } from '../../myType.d'
 // 引入 Canvas 渲染器，注意引入 CanvasRenderer 或者 SVGRenderer 是必须的一步
 import { CanvasRenderer } from 'echarts/renderers';
 import {
-  arrRemove, getHistory, ajax, showLeftKey, railStyle, showAppChart, appPath2Name, deepCopy, dateFormat, addExtListener, getDbs, setDbSel, exportToText
+  arrRemove, getHistory, ajax, showLeftKey, railStyle, showAppChart, appPath2Name, deepCopy, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, exportToText
   , showFinger, fingerOption, setLangContent
 } from '@/common';
 import content from '../../content.js';
@@ -650,6 +650,12 @@ export default defineComponent({
       await getDbs(dbs)
       dbsOption.value = dbs
       changeDb('')
+    })
+    onUnmounted(() => {
+      // 页面切换时释放图表实例与全局引用，避免 resize 访问已销毁实例、内存持续增长
+      myChartArr.forEach(c => c.dispose())
+      myChartArr = []
+      removeExtListener()
     })
     // let myTheme = ref()  
     watch(() => store.myTheme, (newValue, oldValue) => {

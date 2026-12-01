@@ -63,7 +63,7 @@
 <script lang="ts">
 import { useAustinStore } from '../../App.vue'
 import dayjs from 'dayjs'
-import { defineComponent, onMounted, PropType, ref, computed, h, watch } from 'vue'
+import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch } from 'vue'
 import { useMessage, NTag } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
@@ -93,7 +93,7 @@ echarts.use([
 	CalendarComponent
 ]);
 
-import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, getDbs, setDbSel, minute2Hour } from '@/common';
+import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour } from '@/common';
 import content from '../../content.js';
 // 大数值格式化函数：转换为万/百万/亿单位
 function formatLargeNumber(value) {
@@ -575,6 +575,12 @@ export default defineComponent({
 			dbsOption.value = dbs
 			changeDb('')
 		});
+		onUnmounted(() => {
+			// 页面切换时释放图表实例与全局引用，避免 resize 访问已销毁实例、内存持续增长
+			myChart.forEach(v => v.dispose())
+			myChart = []
+			removeExtListener()
+		});
 		// 监控英文切换等
 		watch(() => contentText.value, (newValue, oldValue) => {
 			option[6].title.text = newValue.intro199
@@ -595,8 +601,9 @@ export default defineComponent({
 		watch(() => store.myTheme, (newValue, oldValue) => {
 			myChart.forEach((v, i) => {
 				v.dispose()
-				v = echarts.init(chartDom[i], newValue);
-				v.setOption(option[i]);
+				// 必须写回数组，否则 myChart[i] 仍指向已 dispose 的旧实例
+				myChart[i] = echarts.init(chartDom[i], newValue);
+				myChart[i].setOption(option[i]);
 			})
 		});
 		function dateDisabled(ts: number) {

@@ -41,6 +41,8 @@ pub struct SharedState {
     /// target_type: "" = web, "ahkKeyShow" = key display
     pub ws_tx: broadcast::Sender<(String, String)>,
     pub pre_data: serde_json::Value,
+    /// 最近一次上报的统计数据快照（tick 不会被归档置零），供新页面连接时回推
+    pub last_data: serde_json::Value,
     pub last_minute_record: serde_json::Value,
     pub last_flag_record: serde_json::Value,
     pub shutdown_notify: Arc<Notify>,
@@ -236,6 +238,7 @@ pub fn start(
         info_pc: serde_json::Value::Object(serde_json::Map::new()),
         ws_tx: ws_tx.clone(),
         pre_data: serde_json::Value::Object(serde_json::Map::new()),
+        last_data: serde_json::Value::Null,
         last_minute_record: serde_json::Value::Null,
         last_flag_record: serde_json::Value::Null,
         shutdown_notify: shutdown_notify.clone(),

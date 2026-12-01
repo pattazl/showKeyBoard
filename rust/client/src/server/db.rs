@@ -1,11 +1,41 @@
 ﻿use rusqlite::{Connection, params, Result as SqlResult};
 use std::path::Path;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use log::info;
 use crate::server::models::{HistoryRecord, UserKeymap, KeymapBrief, MinuteStatRecord, MinuteAppRecord};
 
-pub fn init_database<P: AsRef<Path>>(db_path: P) -> Result<(), String> {
+/// 进程级共享连接：同一个库只打开一次，避免每次调用 open/close 造成文件句柄抖动。
+/// rusqlite 的 Connection 不是 Sync，用 Mutex 串行化访问。
+type SharedConn = Arc<Mutex<Connection>>;
+
+static CONNS: OnceLock<Mutex<HashMap<String, SharedConn>>> = OnceLock::new();
+
+fn conn_map() -> &'static Mutex<HashMap<String, SharedConn>> {
+    CONNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 取（首次则打开）指定库的共享连接；后续调用直接复用，不再重复打开文件。
+fn shared_conn(db_path: &str) -> Result<SharedConn, String> {
+    let mut map = conn_map().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = map.get(db_path) {
+        return Ok(Arc::clone(c));
+    }
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let arc = Arc::new(Mutex::new(conn));
+    map.insert(db_path.to_string(), Arc::clone(&arc));
+    Ok(arc)
+}
+
+/// 锁定共享连接；Mutex 中毒时继续使用内部值，避免一次 panic 后数据库永久不可用。
+fn lock_conn(c: &SharedConn) -> MutexGuard<'_, Connection> {
+    c.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn init_database<P: AsRef<Path>>(db_path: P) -> Result<(), String> {
+    let path = db_path.as_ref().to_string_lossy().to_string();
+    let shared = shared_conn(&path)?;
+    let conn = lock_conn(&shared);
     
     // Create events table — matches Node.js schema for /historyData (today's data)
     conn.execute(
@@ -168,7 +198,8 @@ pub fn insert_key_records(db_path: &str, records: &serde_json::Value) -> Result<
         return Ok(0);
     }
 
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     // Node.js: delete FROM events where tick = ?
     conn.execute("DELETE FROM events WHERE tick = ?1", params![tick])
@@ -237,7 +268,8 @@ fn minute_str_to_date(minute: &str) -> String {
 /// - appFreq: (keyTime, appPath, keyCount=App.Key, mouseCount=App.Mouse, freqType=0, date)
 ///   for each entry in Apps (skip empty-string keys)
 pub fn insert_minute_records(db_path: &str, records: &[serde_json::Value]) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     for r in records {
         let minute = r.get("Minute").and_then(|v| v.as_str()).unwrap_or("");
@@ -282,7 +314,8 @@ pub fn get_records(
     begin: &str,
     end: &str,
 ) -> Result<Vec<HistoryRecord>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let is_today = begin == today.as_str() && end == today.as_str();
@@ -352,7 +385,8 @@ pub fn get_app_minute(
     is_total: bool,
     app_top_n: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     // Node.js: beginDate ?? '' / endDate ?? ''
     let begin = begin_date.unwrap_or("");
@@ -423,7 +457,8 @@ pub fn get_minute_records(
 ) -> Result<Vec<serde_json::Value>, String> {
     use rusqlite::types::Value as SqlValue;
 
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     if is_app {
         // Node.js: if (freqType > 0) sqlFreqType = 'freqType > 0'
@@ -511,7 +546,8 @@ pub fn get_minute_records(
 /// Returns a flat array of date strings like ["2025-01-15", "2025-01-14", ...].
 /// Empty / NULL dates are filtered out.
 pub fn get_history_dates(db_path: &str) -> Result<Vec<String>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     let mut stmt = conn.prepare(
         "SELECT date FROM stat group by date order by date desc"
@@ -544,7 +580,8 @@ pub fn stat_data(
     top_n: i32,
     app_top_n: i32,
 ) -> Result<Vec<Vec<serde_json::Value>>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     // pro1: mouseDistance by date
     // NOTE: use plain `?` placeholders (not ?1/?2) so the bind order matches
@@ -632,7 +669,8 @@ pub fn stat_data(
 // All match Node.js schema: keymaps(mapName, mapDetail)
 
 pub fn insert_keymap(db_path: &str, map_name: &str, map_detail: &str) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     conn.execute(
         "INSERT INTO keymaps(mapName, mapDetail) VALUES(?1, ?2)",
@@ -643,7 +681,8 @@ pub fn insert_keymap(db_path: &str, map_name: &str, map_detail: &str) -> Result<
 }
 
 pub fn update_keymap(db_path: &str, map_name: &str, map_detail: &str) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     conn.execute(
         "UPDATE keymaps SET mapDetail = ?1 WHERE mapName = ?2",
@@ -654,7 +693,8 @@ pub fn update_keymap(db_path: &str, map_name: &str, map_detail: &str) -> Result<
 }
 
 pub fn delete_keymap(db_path: &str, map_name: &str) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     conn.execute("DELETE FROM keymaps WHERE mapName = ?1", params![map_name])
         .map_err(|e| e.to_string())?;
@@ -663,7 +703,8 @@ pub fn delete_keymap(db_path: &str, map_name: &str) -> Result<(), String> {
 }
 
 pub fn get_keymaps(db_path: &str) -> Result<Vec<UserKeymap>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     let mut stmt = conn.prepare(
         "SELECT mapName, mapDetail FROM keymaps"
@@ -688,7 +729,8 @@ pub fn get_keymaps(db_path: &str) -> Result<Vec<UserKeymap>, String> {
 /// - flag == 1: DELETE FROM stat / statFreq / appFreq WHERE date IN (dates)
 /// Only operates on the main db (records.db), matches Node.js `new sqlite3.Database(dbName)`.
 pub fn delete_data(db_path: &str, dates: &[String], flag: i64) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
 
     let placeholders = dates.iter().map(|_| "?").collect::<Vec<_>>().join(",");
 
@@ -721,7 +763,8 @@ pub fn delete_data(db_path: &str, dates: &[String], flag: i64) -> Result<(), Str
 /// 3. Merge deprecated dataSetting table's 4 columns (keymap, screenSize, mouseDPI, topN)
 ///    as fallback in case dataSetting2 migration hasn't run
 pub fn get_data_setting(db_path: &str) -> Result<HashMap<String, String>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     // 1. Query from dataSetting2 + UNION keymaps join (matching Node.js exactly)
     let sql1 = "SELECT keyname, val FROM dataSetting2
@@ -791,7 +834,8 @@ pub fn get_data_setting(db_path: &str) -> Result<HashMap<String, String>, String
 
 /// Set key-value settings into dataSetting2
 pub fn set_data_setting(db_path: &str, hash: &HashMap<String, String>) -> Result<(), String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     for (key, val) in hash {
         conn.execute(
@@ -808,7 +852,8 @@ pub fn set_data_setting(db_path: &str, hash: &HashMap<String, String>) -> Result
 /// Get keymaps in {mapName, mapDetail} format for getPara compatibility
 /// Matches Node.js getKeymaps(): SELECT mapName,mapDetail FROM keymaps
 pub fn get_keymaps_brief(db_path: &str) -> Result<Vec<KeymapBrief>, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
     
     let mut stmt = conn.prepare(
         "SELECT mapName, mapDetail FROM keymaps"
@@ -832,7 +877,13 @@ pub fn get_keymaps_brief(db_path: &str) -> Result<Vec<KeymapBrief>, String> {
 /// Matches Node.js mergeAppStat(): 将旧的 appFreq 中的应用时长数据合并到 appStat 中。
 /// tz: sqlite date() 修正串，如 "8 hours"（Node: -(new Date().getTimezoneOffset()/60) + ' hours'）
 pub fn merge_app_stat(db_path: &str, tz: &str) -> Result<usize, String> {
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+    merge_app_stat_impl(&conn, tz)
+}
+
+/// merge_app_stat 的实际逻辑；clean_daily_data 内已持有连接时直接调用，避免重复加锁死锁。
+fn merge_app_stat_impl(conn: &Connection, tz: &str) -> Result<usize, String> {
     let sql = format!(
         "insert into appStat(date,appPath,minuteCount)
         SELECT
@@ -869,7 +920,8 @@ pub fn clean_daily_data(
     tz: &str,
 ) -> Result<String, String> {
     let mut report = String::new();
-    let mut conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    let shared = shared_conn(db_path)?;
+    let mut conn = lock_conn(&shared);
 
     // 1. 检查 events 是否有小于当天的数据（Node: SELECT tick FROM events where date<? limit 1）
     let has_old: bool = conn
@@ -918,7 +970,7 @@ pub fn clean_daily_data(
         )
         .is_ok();
     if need_merge {
-        merge_app_stat(db_path, tz).map_err(|e| e.to_string())?;
+        merge_app_stat_impl(&conn, tz)?;
         report.push_str("mergeAppStat 执行; ");
     }
 
