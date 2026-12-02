@@ -431,13 +431,20 @@ async fn unzip_shared(
         }
 
         // 删掉 dbs 里同设备名的旧 db（如果存在）
+        // 先从连接缓存释放（兼容早期版本可能把 dbs/ 库错误缓存进全局 HashMap）
         let old_db = dbs_info.get(&device).map(|(n, _)| dbs_path.join(n));
+        if let Some(old) = &old_db {
+            crate::server::db::close_conn(&old.to_string_lossy());
+        }
         let zip_file = zip_path.clone();
         let dbs_dir = dbs_path.clone();
         tokio::task::spawn_blocking(move || {
             if let Some(old) = old_db {
                 if old.exists() {
-                    let _ = std::fs::remove_file(&old);
+                    match std::fs::remove_file(&old) {
+                        Ok(_) => info!("unzip_shared: removed old db {}", old.display()),
+                        Err(e) => warn!("unzip_shared: failed to remove {}: {}", old.display(), e),
+                    }
                 }
             }
             unzip_to_dbs(&zip_file, &dbs_dir)

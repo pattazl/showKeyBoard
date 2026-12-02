@@ -15,22 +15,51 @@ fn conn_map() -> &'static Mutex<HashMap<String, SharedConn>> {
     CONNS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 取（首次则打开）指定库的共享连接；后续调用直接复用，不再重复打开文件。
-/// 首次打开时设置 WAL 模式 + synchronous=NORMAL，大幅降低物理磁盘写入频率。
-fn shared_conn(db_path: &str) -> Result<SharedConn, String> {
-    let mut map = conn_map().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(c) = map.get(db_path) {
-        return Ok(Arc::clone(c));
-    }
+/// 判断 db_path 是否为 dbs/ 下的共享只读库。
+/// 这些文件会被 autoShare 定期替换覆盖，必须在读取完立即释放句柄，不能长期持有。
+fn is_external_db(db_path: &str) -> bool {
+    Path::new(db_path).components().any(|c| c.as_os_str() == "dbs")
+}
+
+/// 打开一个 SQLite 连接，设置公共 PRAGMA（journal_mode=DELETE 避免 WAL 临时文件、
+/// synchronous=NORMAL 降 fsync 频率、busy_timeout 防止 SQLite_BUSY 立即失败）。
+fn open_db(db_path: &str) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "PRAGMA journal_mode=DELETE;
          PRAGMA synchronous=NORMAL;
          PRAGMA busy_timeout=5000;",
     ).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+/// 取指定库的连接：
+/// - dbs/*.db（外部共享只读库）→ 每次打开新连接，用完即关，不缓存（否则 autoShare 无法覆盖）
+/// - 主库 records.db → 全局缓存，每秒写路径复用同一连接
+fn shared_conn(db_path: &str) -> Result<SharedConn, String> {
+    if is_external_db(db_path) {
+        let conn = open_db(db_path)?;
+        return Ok(Arc::new(Mutex::new(conn)));
+    }
+    let mut map = conn_map().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(c) = map.get(db_path) {
+        return Ok(Arc::clone(c));
+    }
+    let conn = open_db(db_path)?;
     let arc = Arc::new(Mutex::new(conn));
     map.insert(db_path.to_string(), Arc::clone(&arc));
     Ok(arc)
+}
+
+/// 从全局缓存里移除某个连接（比如 dbs/ 文件被替换前先释放旧句柄）。
+pub fn close_conn(db_path: &str) {
+    let mut map = match conn_map().lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if map.remove(db_path).is_some() {
+        info!("close_conn: released cached connection for {}", db_path);
+    }
 }
 
 /// 锁定共享连接；Mutex 中毒时继续使用内部值，避免一次 panic 后数据库永久不可用。
