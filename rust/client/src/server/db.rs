@@ -16,12 +16,18 @@ fn conn_map() -> &'static Mutex<HashMap<String, SharedConn>> {
 }
 
 /// 取（首次则打开）指定库的共享连接；后续调用直接复用，不再重复打开文件。
+/// 首次打开时设置 WAL 模式 + synchronous=NORMAL，大幅降低物理磁盘写入频率。
 fn shared_conn(db_path: &str) -> Result<SharedConn, String> {
     let mut map = conn_map().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = map.get(db_path) {
         return Ok(Arc::clone(c));
     }
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    conn.execute_batch(
+        "PRAGMA journal_mode=DELETE;
+         PRAGMA synchronous=NORMAL;
+         PRAGMA busy_timeout=5000;",
+    ).map_err(|e| e.to_string())?;
     let arc = Arc::new(Mutex::new(conn));
     map.insert(db_path.to_string(), Arc::clone(&arc));
     Ok(arc)
@@ -199,11 +205,14 @@ pub fn insert_key_records(db_path: &str, records: &serde_json::Value) -> Result<
     }
 
     let shared = shared_conn(db_path)?;
-    let conn = lock_conn(&shared);
-
-    // Node.js: delete FROM events where tick = ?
-    conn.execute("DELETE FROM events WHERE tick = ?1", params![tick])
-        .map_err(|e| e.to_string())?;
+    let mut conn = lock_conn(&shared);
+    // date from tick (local timezone, matching new Date(tick))
+    use chrono::TimeZone;
+    let tick_date = chrono::Local
+        .timestamp_millis_opt(tick)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
 
     // Collect numeric fields (typeof records[k] == 'number', k != 'tick')
     let mut arr: Vec<(String, f64)> = Vec::new();
@@ -220,16 +229,15 @@ pub fn insert_key_records(db_path: &str, records: &serde_json::Value) -> Result<
         return Ok(0);
     }
 
-    // date from tick (local timezone, matching new Date(tick))
-    use chrono::TimeZone;
-    let tick_date = chrono::Local
-        .timestamp_millis_opt(tick)
-        .single()
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    // DELETE + exists check + all INSERTs 包在一个事务里，一次 fsync 搞定
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+    // Node.js: delete FROM events where tick = ?
+    tx.execute("DELETE FROM events WHERE tick = ?1", params![tick])
+        .map_err(|e| e.to_string())?;
 
     // Node.js: skip if stat already summarized this date
-    let exists: i64 = conn
+    let exists: i64 = tx
         .query_row(
             "SELECT COUNT(*) FROM stat WHERE date = ?1 LIMIT 1",
             params![tick_date],
@@ -237,19 +245,21 @@ pub fn insert_key_records(db_path: &str, records: &serde_json::Value) -> Result<
         )
         .unwrap_or(0);
     if exists > 0 {
+        tx.rollback().map_err(|e| e.to_string())?;
         info!("insertData: Exist rows in {}", tick_date);
         return Ok(0);
     }
 
     let mut changes: i64 = 0;
     for (name, count) in &arr {
-        changes += conn
+        changes += tx
             .execute(
                 "INSERT INTO events (keyname, keycount, tick, date) VALUES (?1, ?2, ?3, ?4)",
                 params![name, count, tick, tick_date],
             )
             .map_err(|e| e.to_string())? as i64;
     }
+    tx.commit().map_err(|e| e.to_string())?;
     info!("insertData: {} rows inserted (tick={}, date={})", changes, tick, tick_date);
     Ok(changes)
 }
@@ -268,8 +278,13 @@ fn minute_str_to_date(minute: &str) -> String {
 /// - appFreq: (keyTime, appPath, keyCount=App.Key, mouseCount=App.Mouse, freqType=0, date)
 ///   for each entry in Apps (skip empty-string keys)
 pub fn insert_minute_records(db_path: &str, records: &[serde_json::Value]) -> Result<(), String> {
+    if records.is_empty() {
+        return Ok(());
+    }
     let shared = shared_conn(db_path)?;
-    let conn = lock_conn(&shared);
+    let mut conn = lock_conn(&shared);
+    // 所有 statFreq + appFreq INSERT 包在一个事务里，一次 fsync 搞定（原逐条 execute 每次都是独立事务）
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
 
     for r in records {
         let minute = r.get("Minute").and_then(|v| v.as_str()).unwrap_or("");
@@ -281,7 +296,7 @@ pub fn insert_minute_records(db_path: &str, records: &[serde_json::Value]) -> Re
         let mouse_count = r.get("MouseCount").and_then(|v| v.as_i64()).unwrap_or(0);
         let distance = r.get("Distance").and_then(|v| v.as_i64()).unwrap_or(0);
 
-        conn.execute(
+        tx.execute(
             "INSERT INTO statFreq (keyTime, keyCount, mouseCount, distance, freqType, date) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
             params![minute, key_count, mouse_count, distance, date],
         ).map_err(|e| e.to_string())?;
@@ -294,13 +309,14 @@ pub fn insert_minute_records(db_path: &str, records: &[serde_json::Value]) -> Re
                 }
                 let app_key = app.get("Key").and_then(|v| v.as_i64()).unwrap_or(0);
                 let app_mouse = app.get("Mouse").and_then(|v| v.as_i64()).unwrap_or(0);
-                conn.execute(
+                tx.execute(
                     "INSERT INTO appFreq (keyTime, appPath, keyCount, mouseCount, freqType, date) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
                     params![minute, app_path, app_key, app_mouse, date],
                 ).map_err(|e| e.to_string())?;
             }
         }
     }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 {
-  "version": "2.8",
+  "version": "2.9",
   "name": "node",
   "scripts": {
     "build": "node ./build/buildMain.js",
