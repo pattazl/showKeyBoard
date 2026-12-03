@@ -161,7 +161,10 @@ pub fn start(
     db::init_database(&db_path).map_err(|e| format!("init db failed: {}", e))?;
 
     // 建 runtime：多线程 + 全部能力（网络/时间/阻塞任务）
+    // worker_threads 限制到 4：ShowKeyBoard 只有本地 HTTP + WebSocket + SQLite spawn_blocking，
+    // 默认取 CPU 核数太奢侈（8 核机器 = 8 worker），4 个足够应对每秒 1~2 次上报 + 少量阻塞任务。
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;

@@ -16,6 +16,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::Ime::ImmDisableIME;
+
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     GetWindowLongPtrW, PostMessageW, RegisterClassW, SetLayeredWindowAttributes, SetTimer,
@@ -101,6 +103,11 @@ impl PopupWindow {
         };
         if hwnd.is_null() {
             return None;
+        }
+        // 线程级禁用 IME：浮窗从不接受文本输入，显式关闭整个 UI 线程的输入法
+        // 上下文，避免 Windows 为后续创建的浮窗累积大量 IME 内核对象。
+        unsafe {
+            let _ = ImmDisableIME(0); // 0 = 当前线程
         }
         let state = Box::into_raw(Box::new(State::default()));
         unsafe {
@@ -364,6 +371,10 @@ unsafe extern "system" fn popup_wndproc(
         }
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        // 拒绝所有 IME 输入法相关消息：浮窗只显示按键状态，不接受文本输入。
+        // WM_IME_SETCONTEXT(0x0281) 是关键——DefWindowProc 默认返回 TRUE 表示
+        // 接受 IME 上下文，这里返回 0 明确告诉系统"此窗口不需要 IME"。
+        0x010D | 0x010E | 0x010F | 0x0280 | 0x0281 | 0x0283 | 0x0284 => 0,
         WM_NCDESTROY => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut State;
             if !ptr.is_null() {
