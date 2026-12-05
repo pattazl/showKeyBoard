@@ -1026,8 +1026,14 @@ pub async fn zip_upload(
             ("showKeyBoard.ini".to_string(), user_ini_path),
             ("keyList.txt".to_string(), key_list_path.clone()),
             ("KeyList.txt".to_string(), key_list_path),
-            ("records.db".to_string(), db_path),
+            ("records.db".to_string(), db_path.clone()),
         ]);
+
+        // 覆盖 records.db 前必须先从全局缓存里移除旧 Connection，
+        // 否则 Windows 上 SQLite 独占文件锁会导致 std::fs::write 失败 (ERROR_SHARING_VIOLATION)；
+        // 移除后下一次查询会自动 shared_conn 重新 open 新文件。
+        crate::server::db::close_conn(&db_path);
+
         match unzip_apply(&saved_path, &mapping, &mut msg) {
             Ok(_) => 200i64,
             Err(e) => {

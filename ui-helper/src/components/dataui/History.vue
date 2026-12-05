@@ -33,7 +33,7 @@
         <n-date-picker type="date" v-show="showEndDate" v-model:value="endDate" :is-date-disabled="dateDisabled"
           @update:value="handleUpdateValue" />
         {{ contentText.intro209 }}
-        <n-select default-value="" @update:value="changeDb" :options="dbsOption" style="max-width:180px" />
+        <n-select v-model:value="selectedDbs" multiple max-tag-count="3" :collapse-tags="true" @update:value="changeDb" :options="dbsOption" style="max-width:320px" :render-option="renderDbOption" />
       </n-space>
       <n-card id="intro86" :title="contentText.intro86">
         <div id="main1" style="height: 500px; min-width: 800px;width:95%;"></div>
@@ -126,7 +126,7 @@
 import { useAustinStore } from '../../App.vue'
 import dayjs from 'dayjs'
 import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch } from 'vue'
-import { useMessage, NTag } from 'naive-ui'
+import { useMessage, NTag, NTooltip } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
 // 引入柱状图图表，图表后缀都为 Chart
@@ -147,7 +147,7 @@ import { MinuteType } from '../../myType.d'
 // 引入 Canvas 渲染器，注意引入 CanvasRenderer 或者 SVGRenderer 是必须的一步
 import { CanvasRenderer } from 'echarts/renderers';
 import {
-  arrRemove, getHistory, ajax, showLeftKey, railStyle, showAppChart, appPath2Name, deepCopy, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, exportToText
+  arrRemove, getHistory, ajax, ajaxMulti, mergeKeyCountByTick, mergeDateArrays, showLeftKey, railStyle, showAppChart, appPath2Name, deepCopy, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, exportToText
   , showFinger, fingerOption, setLangContent
 } from '@/common';
 import content from '../../content.js';
@@ -398,6 +398,9 @@ export default defineComponent({
     const appListData = ref([]);
     const showEndDate = ref(0);
     const dbsOption = ref([]);
+    // 下拉选项 hover 显示完整名称
+    const renderDbOption = ({ node, option }: any) =>
+      h(NTooltip, { trigger: 'hover', showDelay: 300 }, { trigger: () => node, default: () => option.label })
     const mouseFinger = ref(Number(localStorage.getItem('mouseFinger') || 1));
     // mouseFinger 变更事件
     function onMouseFingerChange(val: number) {
@@ -513,6 +516,7 @@ export default defineComponent({
         }
       ]
     }
+    const selectedDbs = ref<string[]>([''])
     async function handleUpdateValue(value) {
       // console.log(value, beginDate.value, endDate.value)
       let b = beginDate.value, e = b;
@@ -529,7 +533,12 @@ export default defineComponent({
       }
       let bs = dayjs(b).format(dateFormat)
       let es = dayjs(e).format(dateFormat)
-      historyData = await getHistory(bs, es)
+      let data = { beginDate: bs, endDate: es }
+      // 多数据源合并 historyData
+      const results = await Promise.all(
+        selectedDbs.value.map(db => ajax('historyData', { ...data, db }))
+      )
+      historyData = results.length === 1 ? results[0] : mergeKeyCountByTick(results)
       let keyStatHash = getHash('')
       showHash(keyStatHash)
       updateMinuteData()
@@ -614,16 +623,18 @@ export default defineComponent({
       }
       let bs = dayjs(b).format(dateFormat)
       let es = dayjs(e).format(dateFormat)
-      // 需要渲染 main1 图表
-      setMinuteEcharts(bs, es, MinuteType.ByMinute, [myChartArr[2]], appNameListMap) // main3
-      setMinuteEcharts(bs, es, MinuteType.ByHour, [myChartArr[3]], appNameListMap) // main4
-      await setMinuteEcharts(bs, es, MinuteType.Duration, [myChartArr[4], myChartArr[5], myChartArr[6]], appNameListMap) // main5 6
+      // 需要渲染 main1 图表（传入多数据源数组）
+      setMinuteEcharts(bs, es, MinuteType.ByMinute, [myChartArr[2]], appNameListMap, selectedDbs.value) // main3
+      setMinuteEcharts(bs, es, MinuteType.ByHour, [myChartArr[3]], appNameListMap, selectedDbs.value) // main4
+      await setMinuteEcharts(bs, es, MinuteType.Duration, [myChartArr[4], myChartArr[5], myChartArr[6]], appNameListMap, selectedDbs.value) // main5 6
       updateAppLenInfo()
     }
-    async function changeDb(db) {
-      setDbSel(db);
-      // 设置下拉选择
-      let dateArr = await ajax('getHistoryDate')
+    async function changeDb(dbs: string[]) {
+      selectedDbs.value = dbs
+      setDbSel(dbs);
+      // 多数据源合并可用日期
+      const results = await Promise.all(dbs.map(db => ajax('getHistoryDate', { db })))
+      const dateArr = mergeDateArrays(results.filter(r => Array.isArray(r)))
       historyDate.value = dateArr.map((x) => {
         return { label: x, value: x }
       })
@@ -649,7 +660,8 @@ export default defineComponent({
       let dbs = [{ label: contentText.value.intro210, value: '' }]
       await getDbs(dbs)
       dbsOption.value = dbs
-      changeDb('')
+      selectedDbs.value = ['']
+      changeDb([''])
     })
     onUnmounted(() => {
       // 页面切换时释放图表实例与全局引用，避免 resize 访问已销毁实例、内存持续增长
@@ -696,6 +708,7 @@ export default defineComponent({
       })
     }
     return {
+      renderDbOption,
       slideApp,
       appRanger,
       appMarks,
@@ -722,6 +735,7 @@ export default defineComponent({
       dbsOption,
       changeDb,
       exportToText,
+      selectedDbs,
       mouseFinger,
       onMouseFingerChange
     }

@@ -29,7 +29,7 @@
 					</template>
 				</n-switch>
 				{{ contentText.intro209 }}
-				<n-select default-value="" @update:value="changeDb" :options="dbsOption" style="max-width:180px" />
+				<n-select v-model:value="selectedDbs" multiple max-tag-count="3" :collapse-tags="true" @update:value="changeDb" :options="dbsOption" style="max-width:320px" :render-option="renderDbOption" />
 			</n-space>
 			<n-card id="intro114" :title="contentText.intro114">
 				<div id="main0" style="height: 200px; min-width: 800px;width:95%;"></div>
@@ -64,7 +64,7 @@
 import { useAustinStore } from '../../App.vue'
 import dayjs from 'dayjs'
 import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch } from 'vue'
-import { useMessage, NTag } from 'naive-ui'
+import { useMessage, NTag, NTooltip } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
 import { CalendarComponent } from 'echarts/components';
@@ -93,7 +93,7 @@ echarts.use([
 	CalendarComponent
 ]);
 
-import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour } from '@/common';
+import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour, mergeDateArrays, mergeStatData, mergeAppMinute } from '@/common';
 import content from '../../content.js';
 // 大数值格式化函数：转换为万/百万/亿单位
 function formatLargeNumber(value) {
@@ -336,6 +336,10 @@ export default defineComponent({
 		const appTopN = ref(0)
 		const fillDate = ref(store.data.dataSetting.fillDate);
 		const dbsOption = ref([]);
+		// 下拉选项 hover 显示完整名称
+		const renderDbOption = ({ node, option }: any) =>
+			h(NTooltip, { trigger: 'hover', showDelay: 300 }, { trigger: () => node, default: () => option.label })
+		const selectedDbs = ref<string[]>(['']);
 		const appNameListMap = JSON.parse(store.data.dataSetting.appNameList);
 
 
@@ -383,8 +387,20 @@ export default defineComponent({
 			let b = dayjs(beginDate.value).format(dateFormat), e = dayjs(endDate.value).format(dateFormat)
 			// console.log(b,e)
 			if (/^\d{4}-\d{2}-\d{2}$/.test(b) && /^\d{4}-\d{2}-\d{2}$/.test(e) && e >= b) {
-				let res = await ajax('statData', { "beginDate": b, "endDate": e }) //数组，3个内容
-				if (res.length < 4) {
+				// 多数据源合并 statData
+				let res: any[][]
+				const payload = { "beginDate": b, "endDate": e }
+				if (selectedDbs.value.length <= 1) {
+					const db = selectedDbs.value.length === 1 ? selectedDbs.value[0] : ''
+					res = await ajax('statData', { ...payload, db })
+				} else {
+					const results = await Promise.all(
+						selectedDbs.value.map(db => ajax('statData', { ...payload, db }).catch(() => null))
+					)
+					const valid = results.filter(r => r != null)
+					res = valid.length === 1 ? valid[0] : mergeStatData(valid)
+				}
+				if (!res || res.length < 4) {
 					return
 				}
 				let dateArr = []
@@ -501,7 +517,16 @@ export default defineComponent({
 				option[1].series[1].name = contentText.value.intro204
 
 				// 需要查询 应用统计时长数据 [{"Apps":"msedge.exe","Date":"2025-09-09","Minutes":161.32}
-				res = await ajax('getAppMinute', { "beginDate": b, "endDate": e, "isTotal": 0 }) //数组，3个内容
+				const minutePayload = { "beginDate": b, "endDate": e, "isTotal": 0 }
+				if (selectedDbs.value.length <= 1) {
+					const db = selectedDbs.value.length === 1 ? selectedDbs.value[0] : ''
+					res = await ajax('getAppMinute', { ...minutePayload, db })
+				} else {
+					const r = await Promise.all(
+						selectedDbs.value.map(db => ajax('getAppMinute', { ...minutePayload, db }).catch(() => []))
+					)
+					res = mergeAppMinute(r)
+				}
 				// 原始数据（假设从接口获取）
 				const categories = [...new Set(res.map(item => item.Apps))];
 				// 2. 动态构建series数据
@@ -523,7 +548,16 @@ export default defineComponent({
 				option[7].series = series
 
 				// 需要查询 每日使用数据 [{"Date":"2025-09-09","Minutes":161.32}
-				res = await ajax('getAppMinute', { "beginDate": b, "endDate": e, "isTotal": 1 }) //数组，3个内容
+				const totalPayload = { "beginDate": b, "endDate": e, "isTotal": 1 }
+				if (selectedDbs.value.length <= 1) {
+					const db = selectedDbs.value.length === 1 ? selectedDbs.value[0] : ''
+					res = await ajax('getAppMinute', { ...totalPayload, db })
+				} else {
+					const r = await Promise.all(
+						selectedDbs.value.map(db => ajax('getAppMinute', { ...totalPayload, db }).catch(() => []))
+					)
+					res = mergeAppMinute(r)
+				}
 				option[8].xAxis.data = res.map(x => x.Date)
 				option[8].series[0] = {
 					name: 'Daily Minutes',
@@ -546,10 +580,12 @@ export default defineComponent({
 			}
 
 		}
-		async function changeDb(db) {
-			setDbSel(db);
-			// 设置下拉选择
-			let dateArr = await ajax('getHistoryDate')
+		async function changeDb(dbs: string[]) {
+			selectedDbs.value = dbs
+			setDbSel(dbs);
+			// 多数据源合并可用日期
+			const results = await Promise.all(dbs.map(db => ajax('getHistoryDate', { db }).catch(() => [])))
+			const dateArr = mergeDateArrays(results.filter(r => Array.isArray(r)))
 			historyDate.value = dateArr.map((x) => {
 				return { label: x, value: x }
 			})
@@ -558,8 +594,8 @@ export default defineComponent({
 				if (dateArr.length < 7) {
 					beginIndex = dateArr.length - 1
 				}
-				beginDate.value = dayjs(dateArr[beginIndex], dateFormat).valueOf();// 设置选择第一个
-				endDate.value = dayjs(dateArr[0], dateFormat).valueOf();// 设置选择第一个
+				beginDate.value = dayjs(dateArr[beginIndex], dateFormat).valueOf();
+				endDate.value = dayjs(dateArr[0], dateFormat).valueOf();
 				handleQuery()
 			}
 		}
@@ -573,7 +609,8 @@ export default defineComponent({
 			let dbs = [{ label: contentText.value.intro210, value: '' }]
 			await getDbs(dbs)
 			dbsOption.value = dbs
-			changeDb('')
+			selectedDbs.value = ['']
+			changeDb([''])
 		});
 		onUnmounted(() => {
 			// 页面切换时释放图表实例与全局引用，避免 resize 访问已销毁实例、内存持续增长
@@ -613,11 +650,13 @@ export default defineComponent({
 			})
 		}
 		return {
+			renderDbOption,
 			contentText,
 			beginDate,
 			endDate,
 			historyDate,
 			handleQuery,
+			selectedDbs,
 			topN,
 			appTopN,
 			railStyle,

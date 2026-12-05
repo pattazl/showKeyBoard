@@ -31,7 +31,7 @@ async function ajax(path, data = null) {
     "Content-Type": "application/json",
   };
   if (['getHistoryDate', 'minuteData', 'statData', 'getAppMinute'].includes(path)) {
-    data = { ...data, db: dbSel }
+    data = { ...data, db: getDbSel() }
   }
   if (data == null) {
     data = ''
@@ -274,19 +274,201 @@ function showAppChart(leftKey/**out */, keyStatHash, opt, chart, mergeApp) {
   chart.setOption(opt);
   return retArr;
 }
-let dbSel = '' // 当前选择的数据源
-function setDbSel(db) {
-  dbSel = db
+let dbSels: string[] = [''] // 当前选择的数据源（多选，空串 = 主库）
+function setDbSel(dbs: string | string[]) {
+  if (Array.isArray(dbs)) {
+    dbSels = dbs.length > 0 ? dbs : ['']
+  } else {
+    dbSels = [dbs]
+  }
+}
+// 兼容旧代码：取第一个选择
+function getDbSel(): string {
+  return dbSels.length > 0 ? dbSels[0] : ''
 }
 // 获取历史时间
 async function getHistory(beginDate, endDate) {
   let res = [];
   // format(dateFormat)
   if (/^\d{4}-\d{2}-\d{2}$/.test(beginDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate) && endDate >= beginDate) {
-    res = await ajax('historyData', { beginDate, endDate, db: dbSel })
+    res = await ajax('historyData', { beginDate, endDate, db: getDbSel() })
   }
   //console.log('getHistory',res)
   return res
+}
+
+// ============ 多数据源合并函数 ============
+
+/**
+ * 并行请求多个数据源并合并结果。
+ * @param path  API 路径
+ * @param data  请求参数（不含 db 字段）
+ * @returns 合并后的结果
+ */
+async function ajaxMulti(path: string, data: any = null): Promise<any> {
+  // 如果只选了一个数据源，走普通 ajax（兼容后端对空串 db 的主库识别）
+  if (dbSels.length <= 1) {
+    const singleDb = dbSels.length === 1 ? dbSels[0] : ''
+    const payload = data ? { ...data, db: singleDb } : { db: singleDb }
+    return ajax(path, payload)
+  }
+
+  // 多选：并行请求每个数据源
+  const payloadBase = data ? { ...data } : {}
+  const promises = dbSels.map(db => {
+    const payload = { ...payloadBase, db }
+    return ajax(path, payload).catch(e => {
+      console.error('ajaxMulti', path, 'db=' + db, 'error:', e)
+      return null
+    })
+  })
+  const results = await Promise.all(promises)
+  const valid = results.filter(r => r != null)
+
+  if (valid.length === 0) return []
+
+  // 根据接口类型选择合并策略
+  switch (path) {
+    case 'getHistoryDate':
+      return mergeDateArrays(valid)
+    case 'historyData':
+      return mergeKeyCountByTick(valid)
+    case 'statData':
+      return mergeStatData(valid)
+    case 'getAppMinute':
+      return mergeAppMinute(valid)
+    case 'minuteData':
+      return mergeKeyCountByTick(valid)
+    default:
+      return valid[0]
+  }
+}
+
+/**
+ * 合并日期字符串数组（getHistoryDate 接口）：简单去重排序
+ * 输入: [ ['2025-01-01','2025-01-02'], ['2025-01-02','2025-01-03'] ]
+ * 输出: ['2025-01-01','2025-01-02','2025-01-03']
+ */
+function mergeDateArrays(results: string[][]): string[] {
+  const set = new Set<string>()
+  results.forEach(arr => arr.forEach(d => set.add(d)))
+  return Array.from(set).sort((a, b) => b.localeCompare(a)) // 降序（最新在前）
+}
+
+/**
+ * 合并按键历史数据（historyData / minuteData 接口）
+ * 输入: [ [{tick, keyname, keycount}, ...], [{tick, keyname, keycount}, ...] ]
+ * 规则: 按 tick + keyname 唯一键，keycount 相加
+ */
+/**
+ * 合并 historyData 接口返回的历史按键数据
+ * 后端字段: keyname, keycount, date, tick (全小写)
+ * 合并键: date + keyname + tick 三键组合，keycount 相加
+ */
+function mergeKeyCountByTick(results: any[][]): any[] {
+  const hash = new Map<string, any>()
+  results.forEach(arr => {
+    arr.forEach(item => {
+      const key = item.date + '|' + item.keyname + '|' + (item.tick ?? '')
+      if (hash.has(key)) {
+        hash.get(key).keycount += item.keycount
+      } else {
+        hash.set(key, { ...item })
+      }
+    })
+  })
+  return Array.from(hash.values())
+}
+
+/**
+ * 合并 statData 接口返回的数组（每个元素也是数组）
+ * statData 返回: [ mouseDistanceArr, mouseKeyboardArr, keyArr, appArr ]
+ * 每个子数组里的元素形如: { date, keyname, keycount }
+ * 规则: 按 date + keyname 唯一键，keycount 相加
+ */
+function mergeStatData(results: any[][][]): any[][][] {
+  if (results.length === 0) return []
+  const dim = results[0].length // 固定 4 维
+  const merged: any[][][] = []
+  for (let d = 0; d < dim; d++) {
+    const subResults = results.map(r => r[d] || [])
+    merged.push(mergeKeyCountByDate(subResults))
+  }
+  return merged
+}
+
+/**
+ * 按 date + keyname 两键合并 statData 子数组，keycount 相加
+ * 后端字段全小写: date, keyname, keycount
+ */
+function mergeKeyCountByDate(results: any[][]): any[] {
+  const hash = new Map<string, any>()
+  results.forEach(arr => {
+    arr.forEach(item => {
+      const key = item.date + '|' + item.keyname
+      if (hash.has(key)) {
+        hash.get(key).keycount += item.keycount
+      } else {
+        hash.set(key, { ...item })
+      }
+    })
+  })
+  return Array.from(hash.values())
+}
+
+/**
+ * 合并 getAppMinute 接口
+ * 返回: [{ Apps, Date, Minutes, AppCount? }, ...]
+ * 规则: 按 Apps + Date 唯一键，Minutes 相加；AppCount 若存在则取 max
+ */
+function mergeAppMinute(results: any[][]): any[] {
+  const hash = new Map<string, any>()
+  results.forEach(arr => {
+    arr.forEach(item => {
+      const key = item.Apps + '|' + item.Date
+      if (hash.has(key)) {
+        hash.get(key).Minutes += item.Minutes
+        if (item.AppCount != null && hash.get(key).AppCount != null) {
+          hash.get(key).AppCount = Math.max(hash.get(key).AppCount, item.AppCount)
+        }
+      } else {
+        hash.set(key, {
+          Apps: item.Apps,
+          Date: item.Date,
+          Minutes: item.Minutes,
+          ...(item.AppCount != null ? { AppCount: item.AppCount } : {})
+        })
+      }
+    })
+  })
+  return Array.from(hash.values())
+}
+
+/**
+ * 合并 minuteData 接口返回的分钟/小时数据
+ * 后端字段: PascalCase — Date, Minute, Apps, KeyCount, MouseCount, Distance, Duration
+ * 非 App 模式: 按 Date + Minute 双键，Distance/KeyCount/MouseCount 相加
+ * App 模式:  按 Date + Apps + Minute 三键，Distance/KeyCount/MouseCount/Duration 相加
+ */
+function mergeMinuteData(results: any[][], isApp: boolean): any[] {
+  const hash = new Map<string, any>()
+  results.forEach(arr => {
+    arr.forEach(item => {
+      const key = isApp
+        ? ((item.Date ?? '') + '|' + (item.Apps ?? '') + '|' + (item.Minute ?? ''))
+        : ((item.Date ?? '') + '|' + (item.Minute ?? ''))
+      if (hash.has(key)) {
+        const exist = hash.get(key)
+        if (item.KeyCount != null) exist.KeyCount = (exist.KeyCount ?? 0) + item.KeyCount
+        if (item.MouseCount != null) exist.MouseCount = (exist.MouseCount ?? 0) + item.MouseCount
+        if (item.Distance != null) exist.Distance = (exist.Distance ?? 0) + item.Distance
+        if (item.Duration != null) exist.Duration = (exist.Duration ?? 0) + item.Duration
+      } else {
+        hash.set(key, { ...item })
+      }
+    })
+  })
+  return Array.from(hash.values())
 }
 // 根据键名缩写转换为说明
 function getKeyDesc(keyName) {
@@ -887,8 +1069,10 @@ function updateMouseMap(config: any) {
 }
 export {
   deepCopy, ajax, splitArr, str2Type, setWS, openWS, closeWS, isWSOpen, arrRemove, getHistory, getServer,
+  ajaxMulti, setDbSel, getDbSel, mergeMinuteData, mergeDateArrays, mergeStatData, mergeAppMinute, mergeKeyCountByTick,
   getKeyDesc, showLeftKey, railStyle, showAppChart, appPath2Name,
-  dateFormat, timeFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour, exportToText,
+  dateFormat, timeFormat, addExtListener, removeExtListener, getDbs, minute2Hour, exportToText,
   showFinger, fingerOption, setLangContent, updateFingerMap, updateMouseMap,
-  defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap
+  defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap,
+  dbSels
 }

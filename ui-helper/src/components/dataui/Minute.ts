@@ -5,7 +5,7 @@ import { defineComponent, onMounted, PropType, ref, computed, h, watch, onUnmoun
 import { useMessage, NTag } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
-import { deepCopy, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax,minute2Hour } from '@/common';
+import { deepCopy, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax, minute2Hour, mergeMinuteData } from '@/common';
 
 let appNameListMap = {}  // 由外部数据改变
 let optByMinute = {
@@ -176,13 +176,25 @@ let lastAppData: Array<MinuteAppData> = []; // 上一次获取App数据的时间
 let lastAppHourData: Array<MinuteAppData> = []; // 上一次获取App小时数据的时间
 let appInfoList: Array<seriesData> = [] // APP使用数据清单
 let chartAppMinute, chartAppDur, chartAppHour;  // 应用分钟图表，应用耗时图表,应用小时图表
-async function setMinuteEcharts(beginDate: string, endDate: string, typeFlag: MinuteType, charts: Array<echarts.ECharts>, applist: any, noLoad: boolean = false) {
+async function fetchMultiMinuteData(beginDate: string, endDate: string, freqType: number, isApp: boolean, dbs: string[]): Promise<any[]> {
+  if (!dbs || dbs.length <= 1) {
+    const db = (dbs && dbs.length === 1) ? dbs[0] : ''
+    return ajax('minuteData', { beginDate, endDate, freqType, isApp, db })
+  }
+  const results = await Promise.all(
+    dbs.map(db => ajax('minuteData', { beginDate, endDate, freqType, isApp, db }).catch(() => []))
+  )
+  const valid = results.filter(r => Array.isArray(r))
+  return valid.length <= 1 ? (valid[0] ?? []) : mergeMinuteData(valid, isApp)
+}
+
+async function setMinuteEcharts(beginDate: string, endDate: string, typeFlag: MinuteType, charts: Array<echarts.ECharts>, applist: any, dbs?: string[]) {
   appNameListMap = applist
+  const dbList = dbs ?? ['']
   let data: Array<MinuteData> = []
   switch (typeFlag) {
     case MinuteType.ByMinute:
-      // let data3 = await ajax('minuteData',{beginDate:strDay, endDate:strDay,freqType:0,isApp:true})
-      data = await ajax('minuteData', { beginDate, endDate, freqType: 0, isApp: false })
+      data = await fetchMultiMinuteData(beginDate, endDate, 0, false, dbList)
       setChartByMinute(data, charts[0])
       break;
     case MinuteType.Duration:
@@ -190,18 +202,15 @@ async function setMinuteEcharts(beginDate: string, endDate: string, typeFlag: Mi
       chartAppMinute = charts[1]
       chartAppDur = charts[0]
       bindAppCharts()  // 绑定事件
-      if (!noLoad) {
-        lastAppData = await ajax('minuteData', { beginDate, endDate, freqType: 0, isApp: true })
-        lastAppHourData = await ajax('minuteData', { beginDate, endDate, freqType: 1, isApp: true })
-      }
+      lastAppData = await fetchMultiMinuteData(beginDate, endDate, 0, true, dbList)
+      lastAppHourData = await fetchMultiMinuteData(beginDate, endDate, 1, true, dbList)
       setChartByDura()
       break;
     case MinuteType.ByHour:
-      data = await ajax('minuteData', { beginDate, endDate, freqType: 1, isApp: false })
+      data = await fetchMultiMinuteData(beginDate, endDate, 1, false, dbList)
       setChartByHour(data, charts[0])
       break;
   }
-
 }
 // 根据分钟设置参数
 function setChartByMinute(data, charts) {
