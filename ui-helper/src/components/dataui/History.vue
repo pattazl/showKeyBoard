@@ -175,6 +175,7 @@ let hashOriData = {}; // 原始定义的内容，提示框上显示
 let historyData = []
 let keyData = [];
 let appNameListMap = {};
+let totalKeyCount = 0; // 键盘显示中所有按键的次数总和
 
 var option = {
   textStyle: {
@@ -219,10 +220,13 @@ var option = {
         confine: true,
         formatter: (p) => {
           //自定义提示信息
-          //console.log(p);
           let dataCon = p.data;
           let key = dataCon[0] + ',' + dataCon[1]
-          let txtCon = hashOriData[key] + '<hr> ' + dataCon[2];
+          let count = dataCon[2];
+          let percent = totalKeyCount > 0 && typeof count === 'number'
+            ? (count / totalKeyCount * 100).toFixed(2)
+            : '0.0';
+          let txtCon = hashOriData[key] + '<hr> ' + count + ', ' + percent + '%';
           return txtCon;
         }
       },
@@ -576,6 +580,8 @@ export default defineComponent({
         }
         return [item[0], item[1], val];
       });
+      // 计算键盘显示中所有按键的次数总和（用于 tooltip 百分比）
+      totalKeyCount = keyArr.reduce((a, b) => a + b, 0);
       if (keyArr.length > 5) {
         let arr = keyArr.sort((a, b) => b - a)
         option.visualMap.max = Math.max(arr[3], 10) // 第4个

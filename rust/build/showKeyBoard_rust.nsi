@@ -1,5 +1,7 @@
 ; 该脚本使用 HM VNISEdit 脚本编辑器向导产生
-
+; 在头部定义纯文本变量
+!define PRODUCT_DESC_EN "ShowKeyBoard Statistic"
+!define PRODUCT_DESC_CN "键盘鼠标行为分析工具"
 
 ; 安装程序初始定义常量
 !define PRODUCT_NAME $(ToolLang)
@@ -13,7 +15,35 @@
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
 
+; --- 新增：文件属性专用常量 ---
+; !define PRODUCT_VERSION_NUM "${PRODUCT_VERSION_VAR}.${DATESTR}.0"
+!define PRODUCT_NAME_STR "ShowKeyBoard"
+!define PRODUCT_COPYRIGHT "(C) 2026 ${PRODUCT_PUBLISHER}"
+
 SetCompressor lzma
+
+; --- 新增：写入 EXE 文件属性信息 ---
+; 2. 使用 !getdllversion 读取版本信息到四个临时变量中
+; 注意：变量名可以自定义，这里使用 VER_ 前缀避免冲突
+!getdllversion "release\${ExeName}" VER_
+
+; 3. 将四个部分拼接成 VIProductVersion 要求的四段格式
+!define PRODUCT_VERSION_NUM "${VER_1}.${VER_2}.${VER_3}.${VER_4}"
+VIProductVersion "${PRODUCT_VERSION_NUM}"
+VIAddVersionKey /LANG=1033 "FileDescription" "${PRODUCT_DESC_EN}"
+VIAddVersionKey /LANG=1033 "FileVersion" "${PRODUCT_VERSION}_${DATESTR}"
+VIAddVersionKey /LANG=1033 "ProductName" "${PRODUCT_NAME_STR}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${PRODUCT_VERSION_NUM}"
+VIAddVersionKey /LANG=1033 "CompanyName" "${PRODUCT_PUBLISHER}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright ${PRODUCT_COPYRIGHT}"
+
+VIAddVersionKey /LANG=2052 "FileDescription" "${PRODUCT_DESC_CN}"
+VIAddVersionKey /LANG=2052 "FileVersion" "${PRODUCT_VERSION_NUM}"
+VIAddVersionKey /LANG=2052 "ProductName" "${PRODUCT_NAME_STR}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}_${DATESTR}"
+VIAddVersionKey /LANG=2052 "CompanyName" "${PRODUCT_PUBLISHER}"
+VIAddVersionKey /LANG=2052 "LegalCopyright" "版权所有 ${PRODUCT_COPYRIGHT}"
+; ---------------------------------
 
 ; ------ MUI 现代界面定义 (1.67 版本以上兼容) ------
 !include "MUI.nsh"
@@ -66,8 +96,8 @@ ShowInstDetails show
 ShowUnInstDetails show
 
 ; 产品名是作为安装卸载的依据，同时会记录语言选择框
-LangString ToolLang ${LANG_SIMPCHINESE} "键盘鼠标行为分析工具"  
-LangString ToolLang ${LANG_ENGLISH} "ShowKeyBoard Statistic"
+LangString ToolLang ${LANG_SIMPCHINESE} "${PRODUCT_DESC_CN}"
+LangString ToolLang ${LANG_ENGLISH} "${PRODUCT_DESC_EN}"
 
 LangString UNINSTALL_SUCC ${LANG_SIMPCHINESE} "已成功地从你的计算机移除。"
 LangString UNINSTALL_SUCC ${LANG_ENGLISH} "Uninstall success."
