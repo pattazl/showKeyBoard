@@ -342,6 +342,8 @@ export default defineComponent({
 
     // === 数据获取 ===
     async function refresh() {
+      if (refreshing) return;
+      refreshing = true;
       const date = dateStr.value;
       const idleMs = Math.round(idleMinutes.value * 60_000);
 
@@ -358,6 +360,8 @@ export default defineComponent({
         timeline.value = [];
         appSegments.value = [];
         renderChart();
+      } finally {
+        refreshing = false;
       }
     }
 
@@ -396,17 +400,35 @@ export default defineComponent({
 
     // === 生命周期 ===
     let resizeObserver: ResizeObserver | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let refreshing = false;
+    const isToday = () => dateStr.value === dayjs().format('YYYY-MM-DD');
+    const startPoll = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(() => {
+        if (!refreshing && isToday()) refresh();
+      }, 60_000);
+    };
+    const stopPoll = () => {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    };
     onMounted(() => {
       refresh();
       resizeObserver = new ResizeObserver(resizeChart);
       if (chartRef.value) resizeObserver.observe(chartRef.value);
+      if (isToday()) startPoll();
     });
     onUnmounted(() => {
+      stopPoll();
       resizeObserver?.disconnect();
       chart?.dispose();
       chart = null;
     });
-    watch(() => dateStr.value, () => refresh());
+    watch(() => dateStr.value, () => {
+      refresh();
+      // 切换到当天 → 启动轮询；切到历史日期 → 停
+      if (isToday()) startPoll(); else stopPoll();
+    });
     watch(idleMinutes, () => refresh());
 
     return {
