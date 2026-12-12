@@ -369,7 +369,17 @@ pub fn push_txt(shared: &Shared, txt: &str, is_mouse: bool) {
     if need_record {
         let mut stats = shared.stats.lock().unwrap();
         let cfg = shared.cfg.read().unwrap();
+        // 采集 input 事件（Manic Time timeline 用）
+        // 活跃/空闲段划分只需要 input 事件本身；App 使用时间统计才需要 app_path（受 stat_proc_info 开关控制）
+        let app_path = if cfg.stat_proc_info {
+            let path = stats.proc_path(&cfg);
+            if path.is_empty() { None } else { Some(path) }
+        } else {
+            None
+        };
+        let merge_sec = cfg.timeline_merge_window_sec;
         stats.record_key(&cfg, txt, is_mouse);
+        crate::server::write_input_event(app_path, Some(merge_sec));
     }
 }
 

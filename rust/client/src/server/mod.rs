@@ -307,6 +307,7 @@ fn build_router(state: AppState) -> Router {
         .nest_service("/History", ServeDir::new(&ui_path))
         .nest_service("/Statistics", ServeDir::new(&ui_path))
         .nest_service("/Export", ServeDir::new(&ui_path))
+        .nest_service("/Timeline", ServeDir::new(&ui_path))
         .route("/getPara", post(handlers::get_para))
         .route("/setPara", post(handlers::set_para))
         .route("/exit", post(handlers::exit_server))
@@ -323,6 +324,9 @@ fn build_router(state: AppState) -> Router {
         .route("/version", get(handlers::version).post(handlers::version))
         .route("/getDbs", post(handlers::get_dbs))
         .route("/getAppMinute", post(handlers::get_app_minute))
+        .route("/timeline", post(handlers::timeline))
+        .route("/appSegments", post(handlers::app_segments))
+        .route("/systemEvents", post(handlers::system_events))
         .route("/ws", get(websocket::ws_handler))
         .fallback_service(ServeDir::new(ui_path))
         .layer(cors)
@@ -394,6 +398,38 @@ pub fn shutdown() {
     if waiter.is_ok() {
         let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
     }
+}
+
+/// 取当前主库路径（进程内调用）
+pub fn db_path() -> Option<String> {
+    let h = handle()?;
+    let sg = h.state.try_read().ok()?;
+    Some(sg.db_path.clone())
+}
+
+/// 进程内：客户端启动成功后写 boot event
+pub fn write_boot_event() {
+    let Some(db) = db_path() else { return };
+    handlers::write_boot_event(&db);
+}
+
+/// 进程内：客户端退出前写 shutdown event
+pub fn write_shutdown_event(note: Option<&str>) {
+    let Some(db) = db_path() else { return };
+    handlers::write_shutdown_event(&db, note);
+}
+
+/// 进程内：每次键鼠事件时写一条 input event（合并窗口内同进程自动合并）
+/// app_path：当前前台进程路径。None 表示没有路径信息（stat_proc_info 关闭或锁屏）。
+/// merge_window_sec：同进程 input 事件合并窗口（秒），None → 默认 5 秒
+pub fn write_input_event(app_path: Option<String>, merge_window_sec: Option<i32>) {
+    let Some(db) = db_path() else { return };
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000);
+    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, window_ms);
 }
 
 // ============== 路径 / 迁移辅助（原 server main.rs） ==============

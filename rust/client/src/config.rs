@@ -254,6 +254,7 @@ pub struct Config {
     pub remote_type: i32,
     pub hide_in_win_pwd: bool,
     pub stat_proc_info: bool,
+    pub timeline_merge_window_sec: i32,
     pub default_lang: String,
     pub pre_app_name_enable: bool,
     pub pre_app_name_list: Vec<PreAppRule>, // 替换规则（含预编译正则）
@@ -488,6 +489,7 @@ impl Config {
             remote_type: Self::desc_read_i32(&user_ini, desc, "common", "remoteType", 0),
             hide_in_win_pwd: Self::desc_read_bool(&user_ini, desc, "common", "hideInWinPwd", false),
             stat_proc_info: Self::desc_read_bool(&user_ini, desc, "common", "statProcInfo", true),
+            timeline_merge_window_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelineMergeWindowSec", 5).clamp(1, 60),
             default_lang: Self::desc_read(&user_ini, desc, "common", "defaultLang", "zh-CN"),
             pre_app_name_enable,
             pre_app_name_list,
@@ -572,7 +574,7 @@ impl KeyMapping {
                 }
             }
             // 长键名优先替换，避免子串误替换
-            map.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+            map.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
         }
         KeyMapping { map }
     }

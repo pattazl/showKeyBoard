@@ -86,6 +86,8 @@ fn main() {
             if c.server_port != port {
                 c.server_port = port;
             }
+            // 服务端已就绪，写一条 boot event（Manic Time timeline 用）
+            server::write_boot_event();
         }
         Err(e) => {
             eprintln!("embedded server start failed: {}", e);
@@ -164,6 +166,8 @@ fn main() {
 
     // 重启/退出前先优雅关闭内嵌 HTTP/WS 服务并等待监听端口释放。
     // 否则新进程启动时旧监听仍占用端口，绑定失败会顺延到下一个端口（端口漂移）。
+    // 先写 shutdown event，再关服务（这样服务仍能处理 db 写入）。
+    server::write_shutdown_event(if shared.restart.load(Ordering::Relaxed) { Some("restart") } else { Some("exit") });
     server::shutdown();
 
     // 重启（托盘菜单 / 跨夜）：释放单实例互斥后拉起新进程

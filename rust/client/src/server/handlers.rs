@@ -1188,3 +1188,124 @@ pub async fn get_app_minute(
         }
     }
 }
+
+// ============== Manic Time Handlers ==============
+
+/// 取 idle_threshold_ms：前端 body 有显式值就用前端值，否则从 dataSetting2 读 timelineIdleMinutes，再否则默认 180000 (3min)。
+fn resolve_idle_ms(body: Option<&serde_json::Value>, db_path: &str) -> i64 {
+    if let Some(v) = body.and_then(|b| b.get("idleThresholdMs")).and_then(|v| v.as_i64()) {
+        return v.max(1000); // 最低 1 秒，防误配
+    }
+    // 从 dataSetting2 读 timelineIdleMinutes
+    if let Ok(map) = db::get_data_setting(db_path) {
+        if let Some(s) = map.get("timelineIdleMinutes") {
+            if let Ok(min) = s.trim().parse::<f64>() {
+                return (min * 60_000.0) as i64;
+            }
+        }
+    }
+    180_000 // 默认 3 分钟
+}
+
+/// POST /timeline — 按日期返回状态块列表（off/idle/active/boot/shutdown）
+/// Body: { date: 'YYYY-MM-DD', idleThresholdMs?: 180000 }
+pub async fn timeline(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let date = body.as_ref()
+        .and_then(|b| b.get("date"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let db_path = get_db_path(&state).await;
+    if date.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+
+    match db::compute_timeline(&db_path, date, idle_ms) {
+        Ok(segments) => Json(serde_json::Value::Array(segments)),
+        Err(e) => {
+            info!("timeline query error: {}", e);
+            Json(serde_json::json!([]))
+        }
+    }
+}
+
+/// POST /appSegments — 按日期返回 App 使用时间段列表
+/// Body: { date, idleThresholdMs?: 180000 }
+pub async fn app_segments(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let date = body.as_ref()
+        .and_then(|b| b.get("date"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let db_path = get_db_path(&state).await;
+    if date.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+
+    match db::compute_app_segments(&db_path, date, idle_ms) {
+        Ok(segments) => Json(serde_json::Value::Array(segments)),
+        Err(e) => {
+            info!("appSegments query error: {}", e);
+            Json(serde_json::json!([]))
+        }
+    }
+}
+
+/// POST /systemEvents — 按日期查询原始 system_event 列表（调试用）
+/// Body: { date, evt?: 'boot'|'shutdown'|'input'|'idle_start' }
+pub async fn system_events(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let date = body.as_ref()
+        .and_then(|b| b.get("date"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let evt = body.as_ref()
+        .and_then(|b| b.get("evt"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let db_path = get_db_path(&state).await;
+    if date.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    match db::query_system_events(&db_path, date, evt.as_deref()) {
+        Ok(events) => Json(serde_json::Value::Array(events)),
+        Err(e) => {
+            info!("systemEvents query error: {}", e);
+            Json(serde_json::json!([]))
+        }
+    }
+}
+
+/// 进程内调用：客户端启动后立即写一条 boot event
+pub fn write_boot_event(db_path: &str) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let _ = db::write_system_event(db_path, ts, "boot", None, Some("client_start"), None);
+}
+
+/// 进程内调用：客户端退出前写一条 shutdown event
+pub fn write_shutdown_event(db_path: &str, note: Option<&str>) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let _ = db::write_system_event(db_path, ts, "shutdown", None, note, None);
+}
+
+

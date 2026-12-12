@@ -409,6 +409,16 @@
                 <n-input-number v-model:value="dataSetting.minuteKeepDays" :min="1" :max="30" />
               </template>
             </n-list-item>
+            <n-list-item>{{ contentText.intro243 }}<span class="var-tag">timelineIdleMinutes</span><div class="intro">{{ contentText.intro244 }}</div>
+              <template #suffix>
+                <n-input-number v-model:value="dataSetting.timelineIdleMinutes" :min="0.5" :max="60" :step="0.5" />
+              </template>
+            </n-list-item>
+            <n-list-item>{{ contentText.intro247 }}<span class="var-tag">timelineMergeWindowSec</span><div class="intro">{{ contentText.intro248 }}</div>
+              <template #suffix>
+                <n-input-number v-model:value="dataSetting.timelineMergeWindowSec" :min="1" :max="60" :step="1" />
+              </template>
+            </n-list-item>
             <n-list-item>{{ contentText.intro163 }}<span class="var-tag">autoBackupDays</span><div class="intro">{{ contentText.intro164 }}</div>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.autoBackupDays" :min="0" :max="360" />

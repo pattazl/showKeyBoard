@@ -215,6 +215,22 @@ pub fn init_database<P: AsRef<Path>>(db_path: P) -> Result<(), String> {
     conn.execute("CREATE INDEX IF NOT EXISTS appStat_date_IDX ON appStat (date)", [])
         .map_err(|e| e.to_string())?;
     
+    // Create system_event table — Manic Time 所需：系统生命周期 & 输入状态事件
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS system_event (
+            ts       INTEGER PRIMARY KEY,
+            date     TEXT NOT NULL,
+            evt      TEXT NOT NULL,
+            app_path TEXT,
+            note     TEXT
+        )",
+        [],
+    ).map_err(|e| e.to_string())?;
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_system_event_date ON system_event (date)", [])
+        .map_err(|e| e.to_string())?;
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_system_event_evt ON system_event (evt)", [])
+        .map_err(|e| e.to_string())?;
+    
     info!("Database initialized successfully");
     Ok(())
 }
@@ -1118,6 +1134,403 @@ WHERE NOT EXISTS (
     }
 
     Ok(report)
+}
+
+// ============== System Event Operations (Manic Time) ==============
+
+/// 写入一条 system_event（同步，可从任何线程调用）。
+/// ts: 毫秒时间戳；evt: 'boot' | 'shutdown' | 'input' | 'idle_start'
+/// merge_window_ms: input 事件在同窗口内只保留最新一条（避免每次按键都插数据库）。仅对 evt='input' 生效。
+pub fn write_system_event(
+    db_path: &str,
+    ts: i64,
+    evt: &str,
+    app_path: Option<&str>,
+    note: Option<&str>,
+    merge_window_ms: Option<i64>,
+) -> Result<(), String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+    use chrono::TimeZone;
+    let date = chrono::Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+
+    // input 事件窗口内同进程 → 替换旧记录（只保留最新一条前台 app）
+    if evt == "input" {
+        let window = merge_window_ms.unwrap_or(5_000).max(500); // 最低 500ms，防误配 0
+        conn.execute(
+            "DELETE FROM system_event WHERE evt = 'input' AND app_path IS ?1 AND ts >= ?2",
+            params![app_path, ts - window],
+        ).map_err(|e| e.to_string())?;
+    }
+
+    conn.execute(
+        "INSERT OR REPLACE INTO system_event (ts, date, evt, app_path, note) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            ts,
+            date,
+            evt,
+            app_path,
+            note,
+        ],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 按日期查询 system_event，按 ts 升序。
+pub fn query_system_events(
+    db_path: &str,
+    date: &str,
+    evt: Option<&str>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+    let sql = if evt.is_some() {
+        "SELECT ts, date, evt, app_path, note FROM system_event \
+         WHERE date = ?1 AND evt = ?2 ORDER BY ts ASC"
+    } else {
+        "SELECT ts, date, evt, app_path, note FROM system_event \
+         WHERE date = ?1 ORDER BY ts ASC"
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+
+    let rows: Vec<serde_json::Value> = if let Some(e) = evt {
+        stmt.query_map(params![date, e], row_to_event)
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .filter_map(|v| serde_json::to_value(v.0).ok())
+            .collect()
+    } else {
+        stmt.query_map(params![date], row_to_event)
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .filter_map(|v| serde_json::to_value(v.0).ok())
+            .collect()
+    };
+    Ok(rows)
+}
+
+/// 辅助闭包：单行 row → (json, dummy) — 用固定类型消除 if/else 分支的闭包类型不兼容
+fn row_to_event(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(serde_json::Value, ())> {
+    Ok((serde_json::json!({
+        "ts": row.get::<_, i64>(0)?,
+        "date": row.get::<_, String>(1)?,
+        "evt": row.get::<_, String>(2)?,
+        "appPath": row.get::<_, Option<String>>(3)?,
+        "note": row.get::<_, Option<String>>(4)?,
+    }), ()))
+}
+
+/// 计算一天的状态块列表（timeline）。
+/// idle_threshold_ms：多少毫秒无输入算 idle（默认 3 分钟 = 180000）。
+/// 每天从 00:00:00 到 24:00:00（次日 00:00:00）。
+pub fn compute_timeline(
+    db_path: &str,
+    date: &str,
+    idle_threshold_ms: i64,
+) -> Result<Vec<serde_json::Value>, String> {
+    use chrono::{TimeZone, Duration};
+    // 当天起止时间戳
+    let day_start = chrono::Local
+        .with_ymd_and_hms(
+            date[..4].parse::<i32>().unwrap_or(2025),
+            date[5..7].parse::<u32>().unwrap_or(1),
+            date[8..10].parse::<u32>().unwrap_or(1),
+            0, 0, 0,
+        )
+        .single()
+        .ok_or_else(|| "invalid date".to_string())?;
+    let day_end = day_start + Duration::days(1);
+    let start_ts = day_start.timestamp_millis();
+    let end_ts = day_end.timestamp_millis();
+
+    let events = query_system_events(db_path, date, None)?;
+
+    // 提取 boot/shutdown 边界 + input/idle 事件
+    let mut boots: Vec<i64> = events.iter()
+        .filter(|e| e["evt"] == "boot")
+        .filter_map(|e| e["ts"].as_i64())
+        .collect();
+    let mut shutdowns: Vec<i64> = events.iter()
+        .filter(|e| e["evt"] == "shutdown")
+        .filter_map(|e| e["ts"].as_i64())
+        .collect();
+    let mut inputs: Vec<i64> = events.iter()
+        .filter(|e| e["evt"] == "input")
+        .filter_map(|e| e["ts"].as_i64())
+        .collect();
+    let mut idle_starts: Vec<i64> = events.iter()
+        .filter(|e| e["evt"] == "idle_start")
+        .filter_map(|e| e["ts"].as_i64())
+        .collect();
+
+    boots.sort();
+    shutdowns.sort();
+    inputs.sort();
+    idle_starts.sort();
+
+    // 用已排序的 boots / shutdowns 配对 → (boot_ts, shutdown_ts) run 区间
+    // 规则：每个 boot 配对第一个 >= 它的 shutdown；如果没有就用 end_ts。
+    let mut run_segments: Vec<(i64, i64)> = Vec::new();
+    let mut si = 0usize;
+    for &b in &boots {
+        // 跳过 < boot 的 shutdown（这些属于更早的 boot，或异常残留）
+        while si < shutdowns.len() && shutdowns[si] < b {
+            si += 1;
+        }
+        let end = if si < shutdowns.len() {
+            let s = shutdowns[si];
+            si += 1;
+            s
+        } else {
+            end_ts
+        };
+        run_segments.push((b.min(end_ts), end.min(end_ts)));
+    }
+    // 如果只看到 shutdown 没看到 boot（罕见），忽略
+
+    // 合并重叠的 run_segments
+    run_segments.sort();
+    let mut merged: Vec<(i64, i64)> = Vec::new();
+    for seg in run_segments {
+        if let Some(last) = merged.last_mut() {
+            if seg.0 <= last.1 {
+                last.1 = last.1.max(seg.1);
+                continue;
+            }
+        }
+        merged.push(seg);
+    }
+    run_segments = merged;
+
+    // 构建 timeline 状态块
+    let mut result: Vec<serde_json::Value> = Vec::new();
+
+    // OFF: start_ts 到第一个 boot
+    if let Some(&(b_start, _)) = run_segments.first() {
+        if b_start > start_ts {
+            result.push(serde_json::json!({
+                "type": "off",
+                "start": start_ts,
+                "end": b_start.min(end_ts),
+                "duration": b_start.min(end_ts) - start_ts,
+            }));
+        }
+    }
+
+    for (b_start, b_end) in &run_segments {
+        let b_start = (*b_start).max(start_ts);
+        let b_end = (*b_end).min(end_ts);
+        if b_end <= b_start {
+            continue;
+        }
+
+        result.push(serde_json::json!({
+            "type": "boot",
+            "start": b_start,
+            "end": b_start + 1,
+            "duration": 1,
+        }));
+
+        // 在 run 区间内划分 ACTIVE / IDLE ——「追溯标记」语义：
+        // ACTIVE 段的起点 = 合并组内第一笔 input 的时间
+        // ACTIVE 段的终点 = 合并组内最后一笔 input 的时间（**不向外延伸**）
+        // 相邻 input 间隔 <= idle_threshold_ms 视为同一合并组（说明你一直在操作）
+        // 从 boot 到 first_in、last_in 到 boot_end、以及组间空隙，全部归为 IDLE
+        let mut active_points: Vec<i64> = inputs.iter()
+            .filter(|&&ts| ts >= b_start && ts <= b_end)
+            .copied()
+            .collect();
+        active_points.sort();
+
+        // boot 启动后到第一个 input 之前 → IDLE
+        if let Some(&first_in) = active_points.first() {
+            if first_in > b_start {
+                result.push(serde_json::json!({
+                    "type": "idle",
+                    "start": b_start,
+                    "end": first_in,
+                    "duration": first_in - b_start,
+                }));
+            }
+        } else {
+            // 整个 run 段都没有 input → 全部 IDLE
+            result.push(serde_json::json!({
+                "type": "idle",
+                "start": b_start,
+                "end": b_end,
+                "duration": b_end - b_start,
+            }));
+            continue;
+        }
+
+        // 扫描 input 点，合并相邻组并输出 ACTIVE + 组间 IDLE
+        let mut group_start_ts: Option<i64> = None;
+        let mut group_last_ts: Option<i64> = None;
+
+        for &ts in &active_points {
+            match (group_start_ts, group_last_ts) {
+                (None, None) => {
+                    group_start_ts = Some(ts);
+                    group_last_ts = Some(ts);
+                }
+                (Some(_), Some(last)) if ts - last <= idle_threshold_ms => {
+                    group_last_ts = Some(ts);
+                }
+                (Some(gs), Some(gl)) => {
+                    // 关闭上一个组
+                    if gs < gl {
+                        result.push(serde_json::json!({
+                            "type": "active",
+                            "start": gs,
+                            "end": gl,
+                            "duration": gl - gs,
+                        }));
+                    }
+                    // 组间空隙 → IDLE（追溯标记：系统事后才知道空闲了多久）
+                    result.push(serde_json::json!({
+                        "type": "idle",
+                        "start": gl,
+                        "end": ts,
+                        "duration": ts - gl,
+                    }));
+                    // 开启新组
+                    group_start_ts = Some(ts);
+                    group_last_ts = Some(ts);
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        // 关闭最后一个组
+        if let (Some(gs), Some(gl)) = (group_start_ts, group_last_ts) {
+            if gs < gl {
+                result.push(serde_json::json!({
+                    "type": "active",
+                    "start": gs,
+                    "end": gl,
+                    "duration": gl - gs,
+                }));
+            }
+            // 最后一笔 input 到 boot_end → IDLE（追溯标记最典型的体现）
+            if gl < b_end {
+                result.push(serde_json::json!({
+                    "type": "idle",
+                    "start": gl,
+                    "end": b_end,
+                    "duration": b_end - gl,
+                }));
+            }
+        }
+
+        result.push(serde_json::json!({
+            "type": "shutdown",
+            "start": b_end - 1,
+            "end": b_end,
+            "duration": 1,
+        }));
+    }
+
+    // OFF: 最后一个 shutdown 到 end_ts
+    if let Some(&(_, s_end)) = run_segments.last() {
+        let s_end = s_end.min(end_ts);
+        if s_end < end_ts {
+            result.push(serde_json::json!({
+                "type": "off",
+                "start": s_end,
+                "end": end_ts,
+                "duration": end_ts - s_end,
+            }));
+        }
+    } else {
+        // 当天完全没有运行记录 → 全 OFF
+        result.push(serde_json::json!({
+            "type": "off",
+            "start": start_ts,
+            "end": end_ts,
+            "duration": end_ts - start_ts,
+        }));
+    }
+
+    // 按 start 排序
+    result.sort_by_key(|v| v["start"].as_i64().unwrap_or(0));
+    Ok(result)
+}
+
+/// 计算 App 使用时间段（从 input 事件中提取 app_path）。
+/// 返回 [{ appPath, start, end, duration }]，按 start 升序。
+pub fn compute_app_segments(
+    db_path: &str,
+    date: &str,
+    idle_threshold_ms: i64,
+) -> Result<Vec<serde_json::Value>, String> {
+    let events = query_system_events(db_path, date, Some("input"))?;
+    let mut pts: Vec<(i64, String)> = events.iter()
+        .filter_map(|e| {
+            let ts = e["ts"].as_i64()?;
+            let path = e["appPath"].as_str()?.to_string();
+            if path.is_empty() {
+                return None;
+            }
+            Some((ts, path))
+        })
+        .collect();
+    pts.sort_by_key(|(ts, _)| *ts);
+
+    let mut result: Vec<serde_json::Value> = Vec::new();
+    if pts.is_empty() {
+        return Ok(result);
+    }
+
+    let mut i = 0;
+    while i < pts.len() {
+        let (start_ts, cur_app) = &pts[i];
+        let mut j = i + 1;
+        let mut end_ts = *start_ts + idle_threshold_ms;
+        while j < pts.len() {
+            let (next_ts, next_app) = &pts[j];
+            if *next_ts > end_ts {
+                // 时间间隔超过阈值 → 当前 app 时段结束在 end_ts
+                break;
+            }
+            // 切换到不同 app → 当前 app 时段结束在 next_ts
+            if next_app != cur_app {
+                break;
+            }
+            // 同 app，更新末尾
+            end_ts = *next_ts + idle_threshold_ms;
+            j += 1;
+        }
+        // 如果 j < len 且是不同 app，end_ts 取 next_ts 而非 next_ts + idle（因为下一个点已经是另一个 app 的起点）
+        let final_end = if j < pts.len() {
+            let (next_ts, next_app) = &pts[j];
+            if next_app != cur_app {
+                *next_ts
+            } else {
+                end_ts
+            }
+        } else {
+            end_ts
+        };
+
+        let start_ts = *start_ts;
+        let final_end = final_end.max(start_ts + 1000); // 至少 1 秒
+        result.push(serde_json::json!({
+            "appPath": cur_app,
+            "start": start_ts,
+            "end": final_end,
+            "duration": final_end - start_ts,
+        }));
+        i = j;
+    }
+
+    Ok(result)
 }
 
 

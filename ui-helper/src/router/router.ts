@@ -5,6 +5,7 @@ import Today from '@/components/dataui/Today.vue'
 import History from '@/components/dataui/History.vue'
 import Statistics from '@/components/dataui/Statistics.vue'
 import Export from '@/components/dataui/Export.vue'
+import Timeline from '@/components/dataui/Timeline.vue'
 
 
 const router = createRouter({
@@ -34,6 +35,10 @@ const router = createRouter({
 		{
 			path: '/Export',
 			component: Export,
+		},
+		{
+			path: '/Timeline',
+			component: Timeline,
 		},
 	],
 })

@@ -15,6 +15,7 @@ import {
   TrendingUpOutline,
   DownloadOutline,
   BarChartOutline,
+  TimeOutline,
 } from '@vicons/ionicons5'
 
 function renderIcon(icon: Component) {
@@ -52,6 +53,10 @@ function setOpt(menuTxt){
             label: menuTxt.stat3,
             key: '/Statistics',
             icon: renderIcon(TrendingUpOutline)
+          },{
+            label: menuTxt.stat5,
+            key: '/Timeline',
+            icon: renderIcon(TimeOutline)
           },{
             label: menuTxt.stat4,
             key: '/Export',

@@ -107,6 +107,8 @@ export default defineComponent({
         data.dataSetting.afterClickTodayMs = data.dataSetting.afterClickTodayMs??10000
         data.dataSetting.autoBackupDays = data.dataSetting.autoBackupDays??3
         data.dataSetting.minuteKeepDays = data.dataSetting.minuteKeepDays??7
+        data.dataSetting.timelineIdleMinutes = data.dataSetting.timelineIdleMinutes??3
+        data.dataSetting.timelineMergeWindowSec = data.dataSetting.timelineMergeWindowSec??5
         data.dataSetting.fingerKeyMap = data.dataSetting.fingerKeyMap??JSON.stringify(fingerKeyMap,null,2)
         data.dataSetting.mouseKeyMap = data.dataSetting.mouseKeyMap??JSON.stringify(mouseKeyMap,null,2)
         updateFingerMap(data.dataSetting.fingerKeyMap)

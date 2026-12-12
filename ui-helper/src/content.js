@@ -18,6 +18,7 @@ export default {
       stat2: '历史分析',
       stat3: '数据趋势',
       stat4: '数据处理',
+      stat5: '时间线',
     },
 	keyIntro:`按键说明:!表示Alt , #表示windows, +表示shift, ^ 表示Ctrl, < 表示左，>表示右，可自由组合。 
               比如 ^#F5 表示按下ctrl+win+F5键,<^<+D表示按下左侧的Ctrl+左侧Shift+字母键D`,
@@ -267,6 +268,12 @@ export default {
 	intro240: 'mouseKeyMap JSON 格式错误',
 	intro241: 'fingerKeyMap 已恢复默认值',
 	intro242: 'mouseKeyMap 已恢复默认值',
+	intro243: '活动时间线空闲阈值(分钟)',
+	intro244: '多少分钟无键盘/鼠标操作视为空闲，用于时间轴划分活跃/空闲段。默认 3 分钟',
+	intro245: 'App 使用时间统计',
+	intro246: '活动时间段中各 App 的精确使用时长（到秒）。需开启 statProcInfo（是否发送进程信息）开关，否则无法采集 App 路径',
+	intro247: 'input 事件合并窗口(秒)',
+	intro248: '同一合并窗口内的 input 事件只保留最新一条前台进程路径，避免每次按键都写库。窗口越小时间线精度越高但 DB 记录越多。默认 5 秒，建议 3~15',
   },
   'en-US': {
     title: 'Show Keyboard Management',
@@ -287,6 +294,7 @@ export default {
       stat2: 'History',
       stat3: 'Statistics',
       stat4: 'Manage',
+      stat5: 'Timeline',
     },
 	keyIntro: `Key Instructions: ! = Alt, # = Windows, + = Shift, ^ = Ctrl, < = Left, > = Right. They can be combined freely. For example, ^#F5 represents pressing Ctrl+Win+F5, <^<+D represents pressing Left Ctrl+Left Shift+the letter key D.`,
 
@@ -537,5 +545,11 @@ export default {
 	intro240: 'mouseKeyMap JSON format error',
 	intro241: 'fingerKeyMap has been restored to default',
 	intro242: 'mouseKeyMap has been restored to default',
+	intro243: 'Timeline idle threshold (minutes)',
+	intro244: 'How many minutes without keyboard/mouse activity counts as idle, used to segment active/idle on the timeline. Default 3 min',
+	intro245: 'App usage time',
+	intro246: 'Accurate per-App usage duration (to the second) within each active segment. Requires statProcInfo (send process info) enabled, otherwise no app path is collected',
+	intro247: 'Input event merge window (sec)',
+	intro248: 'Only the latest app path per merge window is kept, avoiding DB writes on every keystroke. Smaller = more accurate but larger DB. Default 5s, suggested 3~15',
   }
 };

@@ -73,7 +73,7 @@ static EVENT_TX: std::sync::OnceLock<Sender<HookEvent>> = std::sync::OnceLock::n
 unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     if n_code >= 0 {
         let info = unsafe { &*(l_param as *const KBDLLHOOKSTRUCT) };
-        let msg = w_param as usize;
+        let msg = w_param;
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         // 按下/抬起都交给消费线程：计数与复位必须保持同一顺序，钩子回调立即返回
         if let Some(tx) = EVENT_TX.get() {
@@ -91,7 +91,7 @@ unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_param: L
 unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     if n_code >= 0 {
         let info = unsafe { &*(l_param as *const MSLLHOOKSTRUCT) };
-        let msg = w_param as usize;
+        let msg = w_param;
         // 鼠标钩子只收到按键/滚轮消息；按下与抬起都交给消费线程处理（复位计数）
         if let Some(tx) = EVENT_TX.get() {
             let _ = tx.try_send(HookEvent::Mouse {
@@ -323,7 +323,7 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                     continue;
                 }
                 while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    if msg.message == WM_QUIT as u32 {
+                    if msg.message == WM_QUIT {
                         break;
                     }
                     if msg.message == WM_HOTKEY as u32 && msg.wParam == HOTKEY_ID as usize {
