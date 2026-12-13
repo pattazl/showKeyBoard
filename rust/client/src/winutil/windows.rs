@@ -649,3 +649,43 @@ pub fn show_error_dialog(title: &str, text: &str) {
         );
     }
 }
+
+/// 检测系统是否有应用阻止休眠。
+/// Windows: 调用 `powercfg /requests`，检查 DISPLAY: / SYSTEM: 段下是否有 [PROCESS] 条目。
+/// 用 CREATE_NO_WINDOW 静默执行，不弹出控制台窗口。
+pub fn system_preventing_sleep() -> bool {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let Ok(output) = std::process::Command::new("powercfg")
+        .arg("/requests")
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        else { return false };
+
+    if !output.status.success() { return false; }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut in_display = false;
+    let mut in_system = false;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("DISPLAY:") || trimmed.starts_with("DISPLAY :") {
+            in_display = true; in_system = false; continue;
+        }
+        if trimmed.starts_with("SYSTEM:") || trimmed.starts_with("SYSTEM :") {
+            in_system = true; in_display = false; continue;
+        }
+        if trimmed.starts_with("AWAYMODE:") || trimmed.starts_with("AWAYMODE :")
+            || trimmed.starts_with("执行:")
+            || trimmed.starts_with("PERFBOOST:")
+            || trimmed.starts_with("ACTIVELOCKSCREEN:") {
+            in_display = false; in_system = false; continue;
+        }
+        if (in_display || in_system) && trimmed.starts_with("[PROCESS]") {
+            return true;
+        }
+    }
+    false
+}

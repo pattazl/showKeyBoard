@@ -1334,7 +1334,7 @@ pub fn compute_timeline(
         .filter_map(|e| e["ts"].as_i64())
         .collect();
     let mut inputs: Vec<i64> = events.iter()
-        .filter(|e| e["evt"] == "input")
+        .filter(|e| e["evt"] == "input" || e["evt"] == "prevent_sleep")
         .filter_map(|e| e["ts"].as_i64())
         .collect();
     let mut idle_starts: Vec<i64> = events.iter()

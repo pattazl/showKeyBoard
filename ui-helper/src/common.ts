@@ -51,7 +51,7 @@ async function ajax(path, data = null) {
 const boolArr = ['skipCtrlKey', 'recordMouseMove', 'needShowKey', 'needRecordKey', 'ctrlState', 'guiBgTrans',
   'guiTrans', 'guiEdge', 'guiDpiscale', 'hideInWinPwd', 'mergeControl', 'fillDate', 'statProcInfo',
   'mergeAppName', 'activeAppShow', 'preAppNameEnable', 'allKeySwitch', 'needTraytip'
-  , 'showKeyOnlyWeb', 'mergeChar']
+  , 'showKeyOnlyWeb', 'mergeChar', 'timelineRecordEnabled', 'timelineRespectPreventSleep', 'timelineMouseMoveActive']
 // 转换字符串为数字或boolean
 function str2Type(hash, flag) {
   for (const k in hash) {

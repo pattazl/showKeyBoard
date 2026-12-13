@@ -387,7 +387,15 @@ pub fn push_txt(shared: &Shared, txt: &str, is_mouse: bool) {
 }
 
 /// 鼠标移动距离累计（GetDistanceCore）
+/// 当 timelineRecordEnabled + timelineMouseMoveActive 均开启时，
+/// 有实际位移（dist > 0）会额外写一条 input 事件到 timeline，让鼠标移动也标记为活跃。
 pub fn add_mouse_distance(shared: &Shared, x: i32, y: i32) {
+    // 先读取配置，避免后续 stats→cfg 锁顺序形成 AB-BA 死锁
+    let (timeline_on, mouse_move_as_active, merge_sec) = {
+        let cfg = shared.cfg.read().unwrap();
+        (cfg.timeline_record_enabled, cfg.timeline_mouse_move_active, cfg.timeline_merge_window_sec)
+    };
+
     let bounds = *shared.screen_bounds.lock().unwrap();
     let (min_left, min_top, max_right, max_bottom) = bounds;
     if x < min_left || x > max_right || y < min_top || y > max_bottom {
@@ -397,14 +405,29 @@ pub fn add_mouse_distance(shared: &Shared, x: i32, y: i32) {
         shared.pcinfo_dirty.store(1, Ordering::Relaxed); // SendPCInfo(1)
         return;
     }
-    let mut stats = shared.stats.lock().unwrap();
-    let dx = (x - stats.mouse_start.0) as f64;
-    let dy = (y - stats.mouse_start.1) as f64;
-    let dist = (dx * dx + dy * dy).sqrt() as i64;
-    if dist > 0 {
-        let new_total = stats.mouse_distance + dist;
-        stats.mouse_distance = new_total;
-        stats.keys.insert("mouseDistance".into(), new_total);
-        stats.mouse_start = (x, y);
+
+    // 先完成距离累计 + 计算本次是否有位移，释放 stats 锁后再写 DB（避免持锁期间 I/O）
+    let dist = {
+        let mut stats = shared.stats.lock().unwrap();
+        let dx = (x - stats.mouse_start.0) as f64;
+        let dy = (y - stats.mouse_start.1) as f64;
+        let d = (dx * dx + dy * dy).sqrt() as i64;
+        if d > 0 {
+            let new_total = stats.mouse_distance + d;
+            stats.mouse_distance = new_total;
+            stats.keys.insert("mouseDistance".into(), new_total);
+            stats.mouse_start = (x, y);
+        }
+        d
+    };
+
+    // 有实际位移 && timeline 采集 && 鼠标移动视为活跃 → 写 input 事件
+    // timeline_merge_window_sec 的合并窗口会自动将高频移动合并为一条，DB 写入不会膨胀
+    if dist > 0 && timeline_on && mouse_move_as_active {
+        let app_path = {
+            let cfg = shared.cfg.read().unwrap();
+            crate::server::resolve_app_path(&cfg)
+        };
+        crate::server::write_input_event(app_path, Some(merge_sec));
     }
 }

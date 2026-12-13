@@ -22,6 +22,11 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 
 use log::{info, warn};
+use std::sync::atomic::{AtomicI64, Ordering};
+
+/// 最近一次 input 事件的时间戳（毫秒），供阻止休眠检测线程判断是否需要跳过。
+/// input 本身就代表用户活跃，有 input 时无需再查询 powercfg。
+static LAST_INPUT_TS: AtomicI64 = AtomicI64::new(0);
 
 pub type AppState = Arc<RwLock<SharedState>>;
 
@@ -433,13 +438,64 @@ pub fn write_shutdown_event(note: Option<&str>) {
 /// app_path：当前前台进程路径。None 表示没有路径信息（stat_proc_info 关闭或锁屏）。
 /// merge_window_sec：同进程 input 事件合并窗口（秒），None → 默认 5 秒
 pub fn write_input_event(app_path: Option<String>, merge_window_sec: Option<i32>) {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    // 记录最近 input 时间戳，供阻止休眠检测线程跳过不必要的 powercfg 调用
+    LAST_INPUT_TS.store(ts, Ordering::Relaxed);
+    let Some(db) = db_path() else { return };
+    let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000);
+    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, window_ms);
+}
+
+/// 获取最近一次 input 事件的时间戳（毫秒），0 表示从未有过 input。
+pub fn get_last_input_ts() -> i64 {
+    LAST_INPUT_TS.load(Ordering::Relaxed)
+}
+
+/// 解析当前活跃应用路径，供 timeline 相关事件（input / prevent_sleep）共用。
+/// 逻辑与 `stats::proc_path` 完全一致：锁屏返回 None、stat_proc_info 关闭返回 None、
+/// 调用 winutil::foreground_proc_path 获取前台路径、应用 preAppName 转换规则。
+///
+/// 与 stats.proc_path 的区别：这里没有 ProcPathCache 500ms 缓存，
+/// 因为 prevent_sleep 轮询间隔 ≥ 15s，无缓存需求。
+pub fn resolve_app_path(cfg: &crate::config::Config) -> Option<String> {
+    if !cfg.stat_proc_info {
+        return None;
+    }
+    if crate::winutil::system_locked() {
+        return None;
+    }
+    let mut path = crate::winutil::foreground_proc_path();
+    if path.is_empty() {
+        return None;
+    }
+    if cfg.pre_app_name_enable {
+        for rule in &cfg.pre_app_name_list {
+            if let Some(re) = &rule.regex {
+                if re.is_match(&path) {
+                    path = rule.replacement.clone();
+                    break;
+                }
+            } else if rule.pattern == path {
+                path = rule.replacement.clone();
+                break;
+            }
+        }
+    }
+    Some(path)
+}
+
+/// 检测到系统有应用阻止休眠时写 prevent_sleep event。
+/// app_path: 当前前台进程完整路径（和 input 事件同口径），timeline 展示层按它聚合活跃 app。
+pub fn write_prevent_sleep_event(app_path: Option<&str>) {
     let Some(db) = db_path() else { return };
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000);
-    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, window_ms);
+    let _ = db::write_system_event(&db, ts, "prevent_sleep", app_path, None, None);
 }
 
 // ============== 路径 / 迁移辅助（原 server main.rs） ==============

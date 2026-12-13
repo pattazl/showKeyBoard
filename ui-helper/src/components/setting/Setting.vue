@@ -148,6 +148,21 @@
                 <n-switch :round="false" v-model:value="allConfig.common.timelineRecordEnabled" />
               </template>
             </n-list-item>
+            <n-list-item v-if="allConfig.common.statProcInfo && allConfig.common.timelineRecordEnabled">{{ contentText.intro260 }}<span class="var-tag">timelineRespectPreventSleep</span><div class="intro">{{ contentText.intro261 }}</div>
+              <template #suffix>
+                <n-switch :round="false" v-model:value="allConfig.common.timelineRespectPreventSleep" />
+              </template>
+            </n-list-item>
+            <n-list-item v-if="allConfig.common.statProcInfo && allConfig.common.timelineRecordEnabled && allConfig.common.timelineRespectPreventSleep">{{ contentText.intro262 }}<span class="var-tag">timelinePreventSleepPollSec</span><div class="intro">{{ contentText.intro263 }}</div>
+              <template #suffix>
+                <n-input-number v-model:value="allConfig.common.timelinePreventSleepPollSec" :min="15" :max="Math.min(90, Math.max(2, (dataSetting.timelineIdleMinutes ?? 3) * 60 - 1))" :step="1" />
+              </template>
+            </n-list-item>
+            <n-list-item v-if="allConfig.common.timelineRecordEnabled">{{ contentText.intro264 }}<span class="var-tag">timelineMouseMoveActive</span><div class="intro">{{ contentText.intro265 }}</div>
+              <template #suffix>
+                <n-switch :round="false" v-model:value="allConfig.common.timelineMouseMoveActive" />
+              </template>
+            </n-list-item>
             <n-list-item>{{ contentText.intro174 }}<span class="var-tag">activeAppShow</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.activeAppShow" />

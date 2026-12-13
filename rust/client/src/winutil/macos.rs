@@ -926,3 +926,30 @@ pub fn show_error_dialog(title: &str, text: &str) {
         let _: () = msg_send![b, release];
     }
 }
+
+/// 检测 macOS 是否有应用阻止休眠。
+///
+/// 用 `pmset -g assertions`（系统自带），检查输出里是否有
+/// `PreventUserIdleSystemSleep` 或 `PreventSystemSleep` 类型的有效 assertion。
+/// 失败或子进程不存在时返回 false（保守）。
+pub fn system_preventing_sleep() -> bool {
+    let Ok(output) = std::process::Command::new("/usr/bin/pmset")
+        .arg("-g")
+        .arg("assertions")
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // pmset -g assertions 输出示例：
+    //   pid 501: PreventUserIdleSystemSleep "Safari" 00:30:00 preventUserIdleSystemSleep
+    //   pid 1234: PreventSystemSleep "Downloader" 00:05:00 preventSystemSleep
+    // 只要出现这两种 assertion type 之一就算有阻止
+    stdout.lines().any(|line| {
+        (line.contains("PreventUserIdleSystemSleep") || line.contains("PreventSystemSleep"))
+            && line.contains("pid")
+    })
+}

@@ -76,6 +76,43 @@ fn main() {
     // 轮询线程：鼠标距离 + 手柄 + 分钟刷新
     let poll_thread = joy::start(shared.clone());
 
+    // 阻止休眠检测线程：轮询系统 execution state，有阻止休眠时写 prevent_sleep 事件
+    // Windows: powercfg /requests | macOS: pmset -g assertions
+    // 优化：有 input 输入时跳过 powercfg（input 本身已代表活跃，无需额外检测）
+    let _prevent_sleep_thread = std::thread::spawn({
+        let shared = shared.clone();
+        move || {
+            loop {
+                let cfg_snapshot = {
+                    let cfg = shared.cfg.read().unwrap();
+                    cfg.clone()
+                };
+                let enabled = cfg_snapshot.timeline_record_enabled && cfg_snapshot.timeline_respect_prevent_sleep;
+                let poll_sec = cfg_snapshot.timeline_prevent_sleep_poll_sec.max(1) as u64;
+                if !enabled {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    continue;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(poll_sec));
+                // 优化：最近 poll_sec 窗口内有 input → 跳过 powercfg（input 优先）
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                let last_input = server::get_last_input_ts();
+                if last_input > 0 && (now_ms - last_input) <= (poll_sec as i64) * 1000 {
+                    continue;
+                }
+                // 先解析前台应用路径（含锁屏检测、preAppName 转换），与 input 事件逻辑完全一致。
+                // 必须在 system_preventing_sleep() 之前调用，避免 powercfg 子进程影响前台窗口。
+                let app_path = server::resolve_app_path(&cfg_snapshot);
+                if crate::winutil::system_preventing_sleep() {
+                    server::write_prevent_sleep_event(app_path.as_deref());
+                }
+            }
+        }
+    });
+
     // 启动内嵌 HTTP/WS 服务端（同进程）：先建好服务端→客户端的配置通道，
     // 服务端在 set_para 变更配置后通过它推送给客户端。
     let (cfg_tx, cfg_rx) = crossbeam_channel::unbounded::<serde_json::Value>();
