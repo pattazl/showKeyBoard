@@ -42,20 +42,31 @@
     <!-- 合并图：上半活动时间轴（140px）+ 下半应用时间轴（≈93px = 2/3 × 140）-->
     <n-card :title="timelineTitle" style="margin-top: 4px;">
       <div ref="chartRef" :style="{ height: chartTotalHeight + 'px', width: '100%' }"></div>
-      <!-- 图例 -->
-      <div style="display:flex; gap: 12px; flex-wrap:wrap; font-size:12px; color:#888; margin-top: 4px;">
-        <span><span style="display:inline-block;width:14px;height:10px;background:#4a4a4a;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeOff }}</span>
-        <span><span style="display:inline-block;width:14px;height:10px;background:#9d9d9d;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeShutdown }}</span>
-        <span><span style="display:inline-block;width:14px;height:10px;background:#18a058;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeBoot }}</span>
-        <span><span style="display:inline-block;width:14px;height:10px;background:#6a5acd;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeIdle }}</span>
-        <span><span style="display:inline-block;width:14px;height:10px;background:#18a058;vertical-align:middle;margin-right:4px;border:1px solid #2fc25b"></span>{{ txt.timelineBadgeActive }}</span>
-        <span style="margin-left:auto;color:#999">{{ txt.appAxisTitle }}</span>
-      </div>
     </n-card>
 
-    <!-- ACTIVE 段详情：App 使用时间 -->
-    <div style="margin-top: 12px;">
+    <!-- 活跃段详情：全部活跃汇总 + 各活跃节点明细（统一 accordion） -->
+    <div v-if="activeSegments.length > 0" style="margin-top: 12px;">
       <n-collapse v-model:expanded-names="expandedNames" accordion>
+        <!-- 全部活跃汇总（默认展开） -->
+        <n-collapse-item name="merged-summary">
+          <template #header>
+            <n-space>
+              <n-tag type="info" round>{{ txt.mergedView }}</n-tag>
+              <span style="color: #888; font-size: 12px;">({{ activeSegments.length }} {{ txt.activeBadge }}, {{ formatDuration(activeTotalMs) }})</span>
+            </n-space>
+          </template>
+          <div style="width: 100%;">
+            <n-data-table
+              :columns="appColumns"
+              :data="allActiveApps"
+              size="small"
+              :pagination="false"
+              :bordered="false"
+            />
+          </div>
+        </n-collapse-item>
+
+        <!-- 各活跃节点明细 -->
         <n-collapse-item
           v-for="(seg, idx) in activeSegments"
           :key="idx"
@@ -108,7 +119,6 @@ const i18n = {
     idleTag: '空闲',
     offTag: '关机',
     timelineTitle: '活动时间轴/应用程序轴',
-    appAxisTitle: '应用（彩色=活跃段内使用，灰=非活跃）',
     tableApp: '应用',
     tablePath: '路径',
     tableStart: '开始',
@@ -119,11 +129,6 @@ const i18n = {
     noAppData: '该时间段无 App 活动数据',
     noActive: '当天无活跃操作记录（请确认客户端是否运行）',
     percent: '占比',
-    timelineBadgeOff: '关机',
-    timelineBadgeBoot: '启动',
-    timelineBadgeActive: '活跃',
-    timelineBadgeIdle: '空闲',
-    timelineBadgeShutdown: '关闭',
     timelineBadgeDuration: '时长',
     durH: '小时',
     durM: '分',
@@ -135,6 +140,13 @@ const i18n = {
     delFail: '删除失败：{msg}',
     todayForbid: '当天数据不允许删除',
     nowLabel: '现在',
+    mergedView: '全部活跃汇总',
+    activeSegmentsTitle: '各活跃节点明细',
+    timelineBadgeOff: '关机',
+    timelineBadgeBoot: '启动',
+    timelineBadgeActive: '活跃',
+    timelineBadgeIdle: '空闲',
+    timelineBadgeShutdown: '关闭',
   },
   'en-US': {
     today: 'Today',
@@ -145,7 +157,6 @@ const i18n = {
     idleTag: 'Idle',
     offTag: 'Off',
     timelineTitle: 'Activity Timeline/App Timeline',
-    appAxisTitle: 'App timeline (colored = active, gray = inactive)',
     tableApp: 'App',
     tablePath: 'Path',
     tableStart: 'Start',
@@ -156,11 +167,6 @@ const i18n = {
     noAppData: 'No app activity in this segment',
     noActive: 'No active records today (is the client running?)',
     percent: '%',
-    timelineBadgeOff: 'Off',
-    timelineBadgeBoot: 'Boot',
-    timelineBadgeActive: 'Active',
-    timelineBadgeIdle: 'Idle',
-    timelineBadgeShutdown: 'Shutdown',
     timelineBadgeDuration: 'Duration',
     durH: 'h',
     durM: 'm',
@@ -172,14 +178,14 @@ const i18n = {
     delFail: 'Delete failed: {msg}',
     todayForbid: 'Today data cannot be deleted',
     nowLabel: 'Now',
+    mergedView: 'All Active Summary',
+    activeSegmentsTitle: 'Per Active Segment Details',
+    timelineBadgeOff: 'Off',
+    timelineBadgeBoot: 'Boot',
+    timelineBadgeActive: 'Active',
+    timelineBadgeIdle: 'Idle',
+    timelineBadgeShutdown: 'Shutdown',
   },
-};
-const typeLabelKey: Record<string, keyof typeof i18n['zh-CN']> = {
-  off: 'timelineBadgeOff',
-  boot: 'timelineBadgeBoot',
-  active: 'timelineBadgeActive',
-  idle: 'timelineBadgeIdle',
-  shutdown: 'timelineBadgeShutdown',
 };
 
 function dayjsToLang(lang: string) {
@@ -210,7 +216,7 @@ export default defineComponent({
     const timeline = ref<any[]>([]);
     const appSegments = ref<any[]>([]);
     const selectedActiveIdx = ref<number>(-1);
-    const expandedNames = ref<string[]>(['active-0']);
+    const expandedNames = ref<string[]>(['merged-summary']);
 
     // === 计算属性 ===
     const defaultDate = computed(() => Date.now());
@@ -269,7 +275,6 @@ export default defineComponent({
       idle: '#6a5acd',
       shutdown: '#9d9d9d',
     };
-    const typeLabel = (t: string) => txt.value[typeLabelKey[t]] || t;
 
     // === 合并图：上半状态轴 + 下半 App 轴 ===
     function renderChart() {
@@ -334,7 +339,13 @@ export default defineComponent({
             if (params.seriesIndex === 0) {
               const seg = rawSegs[idx]?.seg;
               if (!seg) return '';
-              return `<b>${typeLabel(seg.type)}</b><br/>
+              const typeKeyMap: Record<string, keyof typeof txt.value> = {
+                off: 'timelineBadgeOff', boot: 'timelineBadgeBoot',
+                active: 'timelineBadgeActive', idle: 'timelineBadgeIdle',
+                shutdown: 'timelineBadgeShutdown',
+              };
+              const typeLabel = txt.value[typeKeyMap[seg.type]] || seg.type;
+              return `<b>${typeLabel}</b><br/>
                 ${formatTime(seg.start)} — ${formatTime(seg.end)}<br/>
                 ${txt.value.timelineBadgeDuration}：${formatDuration(seg.duration)}`;
             } else if (params.seriesIndex === 1) {
@@ -512,7 +523,7 @@ export default defineComponent({
     function unfocusActiveSegment() {
       if (selectedActiveIdx.value < 0) return;
       selectedActiveIdx.value = -1;
-      expandedNames.value = activeSegments.value.length > 0 ? ['active-0'] : [];
+      expandedNames.value = activeSegments.value.length > 0 ? ['merged-summary'] : [];
       nextTick(() => { renderChart(); chart?.resize(); });
     }
 
@@ -556,6 +567,40 @@ export default defineComponent({
         },
       });
     }
+
+    // 全部活跃汇总：合并所有 active 段的 app 数据（按 appPath 聚合）
+    const allActiveApps = computed(() => {
+      if (activeSegments.value.length === 0) return [];
+      const segs = appSegments.value.filter(a =>
+        activeSegments.value.some(seg => a.start >= seg.start && a.end <= seg.end)
+      );
+      if (segs.length === 0) return [];
+      const agg: Record<string, { dur: number; start: number; end: number }> = {};
+      segs.forEach(s => {
+        const a = agg[s.appPath] || (agg[s.appPath] = { dur: 0, start: s.start, end: s.end });
+        a.dur += s.duration || 0;
+        if (s.start < a.start) a.start = s.start;
+        if (s.end > a.end) a.end = s.end;
+      });
+      const total = Object.values(agg).reduce((a, b) => a + b.dur, 0);
+      const toHMS = (ts: number) => {
+        const d = new Date(ts);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      };
+      return Object.entries(agg)
+        .map(([path, v]) => ({
+          appPath: path,
+          appName: appPath2Name(path, store.data?.dataSetting?.appNameList ?? '{}'),
+          color: allAppColorMap.value[path] || '#888',
+          duration: v.dur,
+          durationText: formatDuration(v.dur),
+          startTime: toHMS(v.start),
+          endTime: toHMS(v.end),
+          percent: total > 0 ? ((v.dur / total) * 100).toFixed(1) + '%' : '-',
+        }))
+        .sort((a, b) => b.duration - a.duration);
+    });
 
     function getSegmentApps(seg: any) {
       const segs = appSegments.value.filter(a => a.start >= seg.start && a.end <= seg.end);
@@ -604,7 +649,7 @@ export default defineComponent({
       { title: txt.value.tablePath, key: 'appPath', ellipsis: { tooltip: true }, sorter: (a: any, b: any) => a.appPath.localeCompare(b.appPath) },
       { title: txt.value.tableStart, key: 'startTime', width: 80, sorter: (a: any, b: any) => a.startTime.localeCompare(b.startTime) },
       { title: txt.value.tableEnd, key: 'endTime', width: 80, sorter: (a: any, b: any) => a.endTime.localeCompare(b.endTime) },
-      { title: txt.value.tableDuration, key: 'durationText', width: 120, sorter: (a: any, b: any) => a.duration - b.duration },
+      { title: txt.value.tableDuration, key: 'durationText', width: 140, sorter: (a: any, b: any) => a.duration - b.duration },
       { title: txt.value.tablePercent, key: 'percent', width: 80, sorter: (a: any, b: any) => parseFloat(a.percent) - parseFloat(b.percent) },
     ]);
 
@@ -644,6 +689,7 @@ export default defineComponent({
       runTotalMs, activeTotalMs, idleTotalMs, offTotalMs,
       shiftDate, refresh, deleteData, formatTime, formatDuration,
       getSegmentApps, appColumns, expandedNames, chartTotalHeight,
+      allActiveApps,
       txt,
     };
   },

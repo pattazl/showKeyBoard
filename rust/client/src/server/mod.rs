@@ -409,9 +409,9 @@ pub fn db_path() -> Option<String> {
 }
 
 /// 进程内：客户端启动成功后写 boot event
-pub fn write_boot_event() {
+pub fn write_boot_event(merge_window_sec: Option<i32>) {
     let Some(db) = db_path() else { return };
-    handlers::write_boot_event(&db);
+    handlers::write_boot_event(&db, merge_window_sec);
 }
 
 /// 进程内：启动时修复上次异常关闭丢失的 shutdown event

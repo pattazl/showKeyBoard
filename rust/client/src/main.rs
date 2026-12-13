@@ -61,6 +61,7 @@ fn main() {
     let _owner_hwnd: isize = 0;
 
     let cfg = config::Config::load();
+    let merge_window_sec = cfg.timeline_merge_window_sec;
     // macOS：GUI 应用无控制台输出，与 Windows 子系统对齐
     #[cfg(target_os = "macos")]
     winutil::silence_stdio();
@@ -86,9 +87,8 @@ fn main() {
             if c.server_port != port {
                 c.server_port = port;
             }
-            // 服务端已就绪，先修复上次异常关闭丢失的 shutdown event，再写本次 boot
-            server::repair_shutdowns();
-            server::write_boot_event();
+            // 服务端已就绪：写本次 boot（内部会自动 repair 上一次异常退出缺失的 shutdown）
+            server::write_boot_event(Some(merge_window_sec));
         }
         Err(e) => {
             eprintln!("embedded server start failed: {}", e);

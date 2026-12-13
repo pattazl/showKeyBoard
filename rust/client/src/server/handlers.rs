@@ -1325,12 +1325,20 @@ pub async fn delete_timeline(
     }
 }
 
-/// 进程内调用：客户端启动后立即写一条 boot event
-pub fn write_boot_event(db_path: &str) {
+/// 进程内调用：客户端启动后写一条 boot event。
+/// 写之前先检查 DB 尾部 —— 如果最后一条事件不是 shutdown，补一条 auto-repaired shutdown 再写本次 boot。
+/// merge_window_sec: input 事件合并窗口（秒），默认 5
+pub fn write_boot_event(db_path: &str, merge_window_sec: Option<i32>) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
+
+    let window_ms = (merge_window_sec.unwrap_or(5).max(1) as i64) * 1000;
+
+    // --- repair: 尾部最后一条不是 shutdown 就补 shutdown ---
+    let _ = db::repair_tail_shutdown(db_path, ts, window_ms);
+
     let note = format!("client_start @{}",
         chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     let _ = db::write_system_event(db_path, ts, "boot", None, Some(&note), None);

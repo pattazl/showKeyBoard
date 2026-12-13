@@ -1241,64 +1241,56 @@ pub fn delete_system_events_by_date(
     Ok(conn.changes() as i64)
 }
 
-/// 启动时修复：找最近一次 boot 事件，如果之后没有 shutdown，补一条。
-/// 用 boot 之后最后一笔 input 的时间 + 5s 作为 shutdown 时间（如果有 input）；
-/// 如果完全没 input，直接用 boot 时间（意味着那次启动几乎立即崩溃）。
-/// 返回补写的 shutdown 条数。
-pub fn repair_shutdowns(db_path: &str) -> Result<i64, String> {
+/// 写 boot 前检查：取 DB 最后一条事件，只要不是 shutdown 就补一条 auto-repaired shutdown。
+/// shutdown_ts 取 last_ts + merge_window_ms（input 合并窗口，默认 5s）。
+pub fn repair_tail_shutdown(db_path: &str, new_boot_ts: i64, merge_window_ms: i64) -> Result<i64, String> {
     let shared = shared_conn(db_path)?;
     let conn = lock_conn(&shared);
 
-    // 1. 找最新一条 boot
-    let boot_ts: Option<i64> = conn.query_row(
-        "SELECT ts FROM system_event WHERE evt = 'boot' ORDER BY ts DESC LIMIT 1",
+    // 取最后一条事件（不限 evt）
+    let last = conn.query_row(
+        "SELECT ts, evt FROM system_event ORDER BY ts DESC LIMIT 1",
         [],
-        |row| row.get(0),
-    ).ok();
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    );
 
-    let Some(boot_ts) = boot_ts else { return Ok(0); };
-
-    // 2. 检查它之后有没有 shutdown
-    let has_shutdown: bool = conn.query_row(
-        "SELECT 1 FROM system_event WHERE evt = 'shutdown' AND ts >= ?1 LIMIT 1",
-        params![boot_ts],
-        |_| Ok(()),
-    ).is_ok();
-
-    if has_shutdown { return Ok(0); }
-
-    // 3. 找 boot 之后最后一笔 input
-    let last_input: Option<i64> = conn.query_row(
-        "SELECT ts FROM system_event WHERE evt = 'input' AND ts >= ?1 ORDER BY ts DESC LIMIT 1",
-        params![boot_ts],
-        |row| row.get(0),
-    ).ok();
-
-    // shutdown_ts 的合理范围：(last_input_ts, boot_ts)
-    // 崩溃发生在最后操作之后、下次启动之前。
-    // 推断：如果有 input → last_input + 1 分钟缓冲，但不超过 boot_ts - 1ms；
-    //      如果没 input（启动后立即崩）→ 直接用 boot_ts - 1ms。
-    let one_min = 60_000i64;
-    let shutdown_ts = match last_input {
-        Some(t) => (t + one_min).min(boot_ts - 1),
-        None => boot_ts - 1,
+    let last = match last {
+        Ok(v) => v,
+        Err(_) => return Ok(0), // DB 空
     };
 
-    // 4. 确定 shutdown 所属日期 + 格式化时间写入 note
-    let shutdown_dt = chrono::DateTime::from_timestamp_millis(shutdown_ts)
-        .map(|dt| dt.with_timezone(&chrono::Local))
+    // 最后一条是 shutdown → 正常收尾，不用补
+    if last.1 == "shutdown" { return Ok(0); }
+
+    // 不是 shutdown → 补 shutdown
+    let last_ts = last.0;
+    let merge_ms = merge_window_ms.max(1_000);
+    let mut shutdown_ts = last_ts + merge_ms;
+    if shutdown_ts >= new_boot_ts {
+        // gap 比 merge window 还短 → 退回到中点
+        shutdown_ts = (last_ts + new_boot_ts) / 2;
+        if shutdown_ts <= last_ts { return Ok(0); }
+    }
+
+    let dt = chrono::DateTime::from_timestamp_millis(shutdown_ts)
+        .map(|d| d.with_timezone(&chrono::Local))
         .unwrap_or_else(|| chrono::Local::now());
-    let shutdown_date = shutdown_dt.format("%Y-%m-%d").to_string();
-    let shutdown_time_str = shutdown_dt.format("%Y-%m-%d %H:%M:%S").to_string();
-    let note = format!("auto-repaired @{}", shutdown_time_str);
+    let date = dt.format("%Y-%m-%d").to_string();
+    let note = format!("auto-repaired @{}", dt.format("%Y-%m-%d %H:%M:%S").to_string());
 
     conn.execute(
         "INSERT OR IGNORE INTO system_event (ts, date, evt, app_path, note) \
          VALUES (?1, ?2, 'shutdown', NULL, ?3)",
-        params![shutdown_ts, shutdown_date, note],
+        params![shutdown_ts, date, note],
     ).map_err(|e| e.to_string())?;
 
     Ok(conn.changes() as i64)
+}
+
+/// 兼容旧入口（server::repair_shutdowns），现在委托给 write_boot_event 内部的 repair_tail_shutdown。
+/// 返回 0（实际 repair 已由 write_boot_event 完成）。
+pub fn repair_shutdowns(_db_path: &str) -> Result<i64, String> {
+    Ok(0)
 }
 
 /// 计算一天的状态块列表（timeline）。
