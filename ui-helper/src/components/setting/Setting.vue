@@ -143,6 +143,11 @@
                 <n-switch :round="false" v-model:value="allConfig.common.statProcInfo" />
               </template>
             </n-list-item>
+            <n-list-item v-if="allConfig.common.statProcInfo">{{ contentText.intro249 }}<span class="var-tag">timelineRecordEnabled</span><div class="intro">{{ contentText.intro250 }}</div>
+              <template #suffix>
+                <n-switch :round="false" v-model:value="allConfig.common.timelineRecordEnabled" />
+              </template>
+            </n-list-item>
             <n-list-item>{{ contentText.intro174 }}<span class="var-tag">activeAppShow</span>
               <template #suffix>
                 <n-switch :round="false" v-model:value="allConfig.common.activeAppShow" />

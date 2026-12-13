@@ -1224,8 +1224,12 @@ pub async fn timeline(
     }
 
     let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as i64);
 
-    match db::compute_timeline(&db_path, date, idle_ms) {
+    match db::compute_timeline(&db_path, date, idle_ms, now_ts) {
         Ok(segments) => Json(serde_json::Value::Array(segments)),
         Err(e) => {
             info!("timeline query error: {}", e);
@@ -1290,13 +1294,46 @@ pub async fn system_events(
     }
 }
 
+/// POST /deleteTimeline — 删除指定日期的全部 system_event 记录
+/// Body: { date: 'YYYY-MM-DD' }
+pub async fn delete_timeline(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let date = body.as_ref()
+        .and_then(|b| b.get("date"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    let db_path = get_db_path(&state).await;
+    if date.is_empty() {
+        return Json(serde_json::json!({"ok": false, "msg": "empty date"}));
+    }
+
+    // 不允许删除今天的数据
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    if date == today {
+        return Json(serde_json::json!({"ok": false, "msg": "cannot delete today"}));
+    }
+
+    match db::delete_system_events_by_date(&db_path, date) {
+        Ok(n) => Json(serde_json::json!({"ok": true, "deleted": n})),
+        Err(e) => {
+            info!("delete_timeline error: {}", e);
+            Json(serde_json::json!({"ok": false, "msg": e}))
+        }
+    }
+}
+
 /// 进程内调用：客户端启动后立即写一条 boot event
 pub fn write_boot_event(db_path: &str) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let _ = db::write_system_event(db_path, ts, "boot", None, Some("client_start"), None);
+    let note = format!("client_start @{}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    let _ = db::write_system_event(db_path, ts, "boot", None, Some(&note), None);
 }
 
 /// 进程内调用：客户端退出前写一条 shutdown event
@@ -1305,7 +1342,10 @@ pub fn write_shutdown_event(db_path: &str, note: Option<&str>) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let _ = db::write_system_event(db_path, ts, "shutdown", None, note, None);
+    let base = note.unwrap_or("normal");
+    let note_str = format!("{} @{}", base,
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    let _ = db::write_system_event(db_path, ts, "shutdown", None, Some(&note_str), None);
 }
 
 

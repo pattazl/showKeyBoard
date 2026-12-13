@@ -327,6 +327,7 @@ fn build_router(state: AppState) -> Router {
         .route("/timeline", post(handlers::timeline))
         .route("/appSegments", post(handlers::app_segments))
         .route("/systemEvents", post(handlers::system_events))
+        .route("/deleteTimeline", post(handlers::delete_timeline))
         .route("/ws", get(websocket::ws_handler))
         .fallback_service(ServeDir::new(ui_path))
         .layer(cors)
@@ -411,6 +412,15 @@ pub fn db_path() -> Option<String> {
 pub fn write_boot_event() {
     let Some(db) = db_path() else { return };
     handlers::write_boot_event(&db);
+}
+
+/// 进程内：启动时修复上次异常关闭丢失的 shutdown event
+pub fn repair_shutdowns() {
+    let Some(db) = db_path() else { return };
+    match db::repair_shutdowns(&db) {
+        Ok(n) if n > 0 => info!("repaired {} missing shutdown event(s)", n),
+        _ => {}
+    }
 }
 
 /// 进程内：客户端退出前写 shutdown event

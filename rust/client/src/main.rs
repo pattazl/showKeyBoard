@@ -86,7 +86,8 @@ fn main() {
             if c.server_port != port {
                 c.server_port = port;
             }
-            // 服务端已就绪，写一条 boot event（Manic Time timeline 用）
+            // 服务端已就绪，先修复上次异常关闭丢失的 shutdown event，再写本次 boot
+            server::repair_shutdowns();
             server::write_boot_event();
         }
         Err(e) => {

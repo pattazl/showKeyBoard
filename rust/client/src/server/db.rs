@@ -1227,13 +1227,89 @@ fn row_to_event(
     }), ()))
 }
 
+/// 删除 system_event 表中指定日期的全部记录。
+pub fn delete_system_events_by_date(
+    db_path: &str,
+    date: &str,
+) -> Result<i64, String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+    conn.execute(
+        "DELETE FROM system_event WHERE date = ?1",
+        params![date],
+    ).map_err(|e| e.to_string())?;
+    Ok(conn.changes() as i64)
+}
+
+/// 启动时修复：找最近一次 boot 事件，如果之后没有 shutdown，补一条。
+/// 用 boot 之后最后一笔 input 的时间 + 5s 作为 shutdown 时间（如果有 input）；
+/// 如果完全没 input，直接用 boot 时间（意味着那次启动几乎立即崩溃）。
+/// 返回补写的 shutdown 条数。
+pub fn repair_shutdowns(db_path: &str) -> Result<i64, String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+
+    // 1. 找最新一条 boot
+    let boot_ts: Option<i64> = conn.query_row(
+        "SELECT ts FROM system_event WHERE evt = 'boot' ORDER BY ts DESC LIMIT 1",
+        [],
+        |row| row.get(0),
+    ).ok();
+
+    let Some(boot_ts) = boot_ts else { return Ok(0); };
+
+    // 2. 检查它之后有没有 shutdown
+    let has_shutdown: bool = conn.query_row(
+        "SELECT 1 FROM system_event WHERE evt = 'shutdown' AND ts >= ?1 LIMIT 1",
+        params![boot_ts],
+        |_| Ok(()),
+    ).is_ok();
+
+    if has_shutdown { return Ok(0); }
+
+    // 3. 找 boot 之后最后一笔 input
+    let last_input: Option<i64> = conn.query_row(
+        "SELECT ts FROM system_event WHERE evt = 'input' AND ts >= ?1 ORDER BY ts DESC LIMIT 1",
+        params![boot_ts],
+        |row| row.get(0),
+    ).ok();
+
+    // shutdown_ts 的合理范围：(last_input_ts, boot_ts)
+    // 崩溃发生在最后操作之后、下次启动之前。
+    // 推断：如果有 input → last_input + 1 分钟缓冲，但不超过 boot_ts - 1ms；
+    //      如果没 input（启动后立即崩）→ 直接用 boot_ts - 1ms。
+    let one_min = 60_000i64;
+    let shutdown_ts = match last_input {
+        Some(t) => (t + one_min).min(boot_ts - 1),
+        None => boot_ts - 1,
+    };
+
+    // 4. 确定 shutdown 所属日期 + 格式化时间写入 note
+    let shutdown_dt = chrono::DateTime::from_timestamp_millis(shutdown_ts)
+        .map(|dt| dt.with_timezone(&chrono::Local))
+        .unwrap_or_else(|| chrono::Local::now());
+    let shutdown_date = shutdown_dt.format("%Y-%m-%d").to_string();
+    let shutdown_time_str = shutdown_dt.format("%Y-%m-%d %H:%M:%S").to_string();
+    let note = format!("auto-repaired @{}", shutdown_time_str);
+
+    conn.execute(
+        "INSERT OR IGNORE INTO system_event (ts, date, evt, app_path, note) \
+         VALUES (?1, ?2, 'shutdown', NULL, ?3)",
+        params![shutdown_ts, shutdown_date, note],
+    ).map_err(|e| e.to_string())?;
+
+    Ok(conn.changes() as i64)
+}
+
 /// 计算一天的状态块列表（timeline）。
 /// idle_threshold_ms：多少毫秒无输入算 idle（默认 3 分钟 = 180000）。
-/// 每天从 00:00:00 到 24:00:00（次日 00:00:00）。
+/// now_ts：当前毫秒时间戳。None 时用 day_end（历史日期模式）；
+///   有值时用于当天截断：run 段不会延伸到 now_ts 之后；shutdown 丢失时用 now_ts 替代。
 pub fn compute_timeline(
     db_path: &str,
     date: &str,
     idle_threshold_ms: i64,
+    now_ts: Option<i64>,
 ) -> Result<Vec<serde_json::Value>, String> {
     use chrono::{TimeZone, Duration};
     // 当天起止时间戳
@@ -1248,7 +1324,11 @@ pub fn compute_timeline(
         .ok_or_else(|| "invalid date".to_string())?;
     let day_end = day_start + Duration::days(1);
     let start_ts = day_start.timestamp_millis();
-    let end_ts = day_end.timestamp_millis();
+    let day_end_ts = day_end.timestamp_millis();
+    // 有效结束时间：历史日期用当天 24:00；当天用 min(24:00, now)
+    let effective_end = now_ts
+        .map(|n| n.min(day_end_ts))
+        .unwrap_or(day_end_ts);
 
     let events = query_system_events(db_path, date, None)?;
 
@@ -1275,61 +1355,140 @@ pub fn compute_timeline(
     inputs.sort();
     idle_starts.sort();
 
-    // 用已排序的 boots / shutdowns 配对 → (boot_ts, shutdown_ts) run 区间
-    // 规则：每个 boot 配对第一个 >= 它的 shutdown；如果没有就用 end_ts。
+    // ============================================================
+    // boot / shutdown 配对算法（v3 最终版）
+    // ------------------------------------------------------------
+    // 核心洞察：boot 开始一个 run 段，shutdown **或下一个 boot** 结束它。
+    // 当两个 boot 连续出现（崩溃重启）时，前一个 boot 没有 shutdown，
+    // 它的结束边界就是后一个 boot 的开始时间（系统在那一刻重启了）。
+    //
+    // 用单个 active_boot 变量跟踪当前运行的 boot：
+    //   boot 事件 → 把旧 active 收尾（用当前 boot ts），然后设置新 active
+    //   shutdown → 配 active（正常关机），清空 active
+    //   流末尾 → active 用 effective_end 收尾
+    // ============================================================
     let mut run_segments: Vec<(i64, i64)> = Vec::new();
-    let mut si = 0usize;
-    for &b in &boots {
-        // 跳过 < boot 的 shutdown（这些属于更早的 boot，或异常残留）
-        while si < shutdowns.len() && shutdowns[si] < b {
-            si += 1;
-        }
-        let end = if si < shutdowns.len() {
-            let s = shutdowns[si];
-            si += 1;
-            s
-        } else {
-            end_ts
-        };
-        run_segments.push((b.min(end_ts), end.min(end_ts)));
-    }
-    // 如果只看到 shutdown 没看到 boot（罕见），忽略
+    let mut orphan_shutdowns: Vec<i64> = Vec::new();
 
-    // 合并重叠的 run_segments
-    run_segments.sort();
-    let mut merged: Vec<(i64, i64)> = Vec::new();
-    for seg in run_segments {
-        if let Some(last) = merged.last_mut() {
-            if seg.0 <= last.1 {
-                last.1 = last.1.max(seg.1);
-                continue;
+    let mut stream: Vec<(i64, &str)> = Vec::new();
+    for &b in &boots {
+        stream.push((b, "boot"));
+    }
+    for &s in &shutdowns {
+        stream.push((s, "shut"));
+    }
+    stream.sort_by(|a, b| match a.0.cmp(&b.0) {
+        std::cmp::Ordering::Equal => match (a.1, b.1) {
+            ("shut", "boot") => std::cmp::Ordering::Less,
+            ("boot", "shut") => std::cmp::Ordering::Greater,
+            _ => std::cmp::Ordering::Equal,
+        },
+        other => other,
+    });
+
+    let mut active_boot: Option<i64> = None;
+    for (ts, kind) in &stream {
+        if *kind == "boot" {
+            // 新 boot 到来 → 结束之前所有活跃 boot（它们崩溃了，用当前 ts 收尾）
+            if let Some(prev) = active_boot.take() {
+                if *ts > prev {
+                    run_segments.push((prev, *ts));
+                } else {
+                    // 同一 ts（理论上 sort 会让 shut 先，这种情况罕见）
+                    run_segments.push((prev, prev.max(*ts)));
+                }
+            }
+            active_boot = Some(*ts);
+        } else {
+            // shutdown
+            match active_boot.take() {
+                Some(b) if *ts >= b => run_segments.push((b, *ts)),
+                _ => orphan_shutdowns.push(*ts),
             }
         }
-        merged.push(seg);
     }
-    run_segments = merged;
+    // 末尾还活跃的 boot → effective_end
+    if let Some(b) = active_boot {
+        run_segments.push((b, effective_end));
+    }
+
+    // orphan shutdowns 中 ≤ 第一个 run 的 boot 的 → 上一轮在当天的收尾
+    let prev_round_end = {
+        let first_boot = run_segments.first().map(|(b, _)| *b);
+        orphan_shutdowns.iter()
+            .filter(|s| first_boot.map_or(true, |b| **s < b))
+            .max()
+            .copied()
+    };
+
+    // clamp 到 [day_start, effective_end]（仍然排序，但不会有重叠了）
+    run_segments.sort();
+    let run_segments: Vec<(i64, i64)> = run_segments.into_iter()
+        .map(|(b, e)| (b.max(start_ts).min(day_end_ts), e.max(start_ts).min(effective_end)))
+        .filter(|(b, e)| e > b)
+        .collect();
 
     // 构建 timeline 状态块
     let mut result: Vec<serde_json::Value> = Vec::new();
 
-    // OFF: start_ts 到第一个 boot
-    if let Some(&(b_start, _)) = run_segments.first() {
-        if b_start > start_ts {
+    let first_boot_ts = run_segments.first().map(|(b, _)| *b);
+
+    // 处理孤立 shutdown（比所有当天 boot 都早）：
+    // 它是上一轮在当天的收尾，用来在"第一个 boot 之前"生成正确的 OFF 段。
+    let mut prev_end: Option<i64> = None;
+    if let (Some(pe), Some(first_boot)) = (prev_round_end, first_boot_ts) {
+        if pe < first_boot && pe > start_ts {
+            // OFF: start_ts 到 prev_round_end（上一轮运行的关机时间，无 boot 当 OFF）
             result.push(serde_json::json!({
                 "type": "off",
                 "start": start_ts,
-                "end": b_start.min(end_ts),
-                "duration": b_start.min(end_ts) - start_ts,
+                "end": pe,
+                "duration": pe - start_ts,
             }));
+            // shutdown 边界（上一轮在此结束）
+            result.push(serde_json::json!({
+                "type": "shutdown",
+                "start": pe - 1,
+                "end": pe,
+                "duration": 1,
+            }));
+            prev_end = Some(pe);
+        }
+    }
+
+    // OFF: 如果 prev_end 还没设置，start_ts 到第一个 boot（正常情况）
+    if prev_end.is_none() {
+        if let Some(&(b_start, _)) = run_segments.first() {
+            if b_start > start_ts {
+                result.push(serde_json::json!({
+                    "type": "off",
+                    "start": start_ts,
+                    "end": b_start.min(effective_end),
+                    "duration": b_start.min(effective_end) - start_ts,
+                }));
+            }
         }
     }
 
     for (b_start, b_end) in &run_segments {
         let b_start = (*b_start).max(start_ts);
-        let b_end = (*b_end).min(end_ts);
+        let b_end = (*b_end).min(effective_end);
         if b_end <= b_start {
             continue;
         }
+
+        // OFF: 上一个 shutdown 到本次 boot（两次运行之间的关机时间段）
+        if let Some(pe) = prev_end {
+            if b_start > pe {
+                result.push(serde_json::json!({
+                    "type": "off",
+                    "start": pe,
+                    "end": b_start,
+                    "duration": b_start - pe,
+                }));
+            }
+        }
+        prev_end = Some(b_end);
 
         result.push(serde_json::json!({
             "type": "boot",
@@ -1366,6 +1525,13 @@ pub fn compute_timeline(
                 "start": b_start,
                 "end": b_end,
                 "duration": b_end - b_start,
+            }));
+            prev_end = Some(b_end);  // ← 关键：不能 continue！否则后面 run 段的中间 OFF 丢失
+            result.push(serde_json::json!({
+                "type": "shutdown",
+                "start": b_end - 1,
+                "end": b_end,
+                "duration": 1,
             }));
             continue;
         }
@@ -1437,24 +1603,24 @@ pub fn compute_timeline(
         }));
     }
 
-    // OFF: 最后一个 shutdown 到 end_ts
+    // OFF: 最后一个 run 段末尾到 effective_end
     if let Some(&(_, s_end)) = run_segments.last() {
-        let s_end = s_end.min(end_ts);
-        if s_end < end_ts {
+        let s_end = s_end.min(effective_end);
+        if s_end < effective_end {
             result.push(serde_json::json!({
                 "type": "off",
                 "start": s_end,
-                "end": end_ts,
-                "duration": end_ts - s_end,
+                "end": effective_end,
+                "duration": effective_end - s_end,
             }));
         }
     } else {
-        // 当天完全没有运行记录 → 全 OFF
+        // 当天完全没有运行记录 → 全 OFF（截断到 effective_end）
         result.push(serde_json::json!({
             "type": "off",
             "start": start_ts,
-            "end": end_ts,
-            "duration": end_ts - start_ts,
+            "end": effective_end,
+            "duration": effective_end - start_ts,
         }));
     }
 
@@ -1465,6 +1631,7 @@ pub fn compute_timeline(
 
 /// 计算 App 使用时间段（从 input 事件中提取 app_path）。
 /// 返回 [{ appPath, start, end, duration }]，按 start 升序。
+/// App 段会自动 clamp 到当天的 active（活跃）段内——off/shutdown/idle 段内不显示 App。
 pub fn compute_app_segments(
     db_path: &str,
     date: &str,
@@ -1483,53 +1650,71 @@ pub fn compute_app_segments(
         .collect();
     pts.sort_by_key(|(ts, _)| *ts);
 
-    let mut result: Vec<serde_json::Value> = Vec::new();
-    if pts.is_empty() {
-        return Ok(result);
-    }
-
-    let mut i = 0;
-    while i < pts.len() {
-        let (start_ts, cur_app) = &pts[i];
-        let mut j = i + 1;
-        let mut end_ts = *start_ts + idle_threshold_ms;
-        while j < pts.len() {
-            let (next_ts, next_app) = &pts[j];
-            if *next_ts > end_ts {
-                // 时间间隔超过阈值 → 当前 app 时段结束在 end_ts
-                break;
+    let mut raw_apps: Vec<(i64, i64, String)> = Vec::new();
+    if !pts.is_empty() {
+        let mut i = 0;
+        while i < pts.len() {
+            let (start_ts, cur_app) = &pts[i];
+            let mut j = i + 1;
+            let mut end_ts = *start_ts + idle_threshold_ms;
+            while j < pts.len() {
+                let (next_ts, next_app) = &pts[j];
+                if *next_ts > end_ts {
+                    break;
+                }
+                if next_app != cur_app {
+                    break;
+                }
+                end_ts = *next_ts + idle_threshold_ms;
+                j += 1;
             }
-            // 切换到不同 app → 当前 app 时段结束在 next_ts
-            if next_app != cur_app {
-                break;
-            }
-            // 同 app，更新末尾
-            end_ts = *next_ts + idle_threshold_ms;
-            j += 1;
-        }
-        // 如果 j < len 且是不同 app，end_ts 取 next_ts 而非 next_ts + idle（因为下一个点已经是另一个 app 的起点）
-        let final_end = if j < pts.len() {
-            let (next_ts, next_app) = &pts[j];
-            if next_app != cur_app {
-                *next_ts
+            let final_end = if j < pts.len() {
+                let (next_ts, next_app) = &pts[j];
+                if next_app != cur_app {
+                    *next_ts
+                } else {
+                    end_ts
+                }
             } else {
                 end_ts
-            }
-        } else {
-            end_ts
-        };
-
-        let start_ts = *start_ts;
-        let final_end = final_end.max(start_ts + 1000); // 至少 1 秒
-        result.push(serde_json::json!({
-            "appPath": cur_app,
-            "start": start_ts,
-            "end": final_end,
-            "duration": final_end - start_ts,
-        }));
-        i = j;
+            };
+            raw_apps.push((*start_ts, final_end.max(*start_ts + 1000), cur_app.clone()));
+            i = j;
+        }
     }
 
+    // --- 关键：clamp 到 active 段内 ---
+    // 先调用 compute_timeline 拿当天所有 active 段
+    let timeline = compute_timeline(db_path, date, idle_threshold_ms, None)?;
+    let active_ranges: Vec<(i64, i64)> = timeline.iter()
+        .filter(|s| s["type"] == "active")
+        .filter_map(|s| {
+            let start = s["start"].as_i64()?;
+            let end = s["end"].as_i64()?;
+            if end > start { Some((start, end)) } else { None }
+        })
+        .collect();
+
+    let mut result: Vec<serde_json::Value> = Vec::new();
+    for (app_start, app_end, app_path) in &raw_apps {
+        // 找 overlap 的 active 段，把 App 条切成若干小条
+        for &(a_start, a_end) in &active_ranges {
+            let clipped_s = (*app_start).max(a_start);
+            let clipped_e = (*app_end).min(a_end);
+            if clipped_e > clipped_s {
+                let dur = clipped_e - clipped_s;
+                result.push(serde_json::json!({
+                    "appPath": app_path,
+                    "start": clipped_s,
+                    "end": clipped_e,
+                    "duration": dur,
+                }));
+            }
+        }
+    }
+
+    // sort 保持稳定
+    result.sort_by_key(|r| r["start"].as_i64().unwrap_or(0));
     Ok(result)
 }
 

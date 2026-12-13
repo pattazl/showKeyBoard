@@ -13,6 +13,11 @@
         <n-input-number v-model:value="idleMinutes" size="small" :min="0.5" :max="60" :step="0.5"
           @update:value="refresh" />
         <span>{{ txt.idleUnit }}</span>
+        <span style="margin-left: 20px;" :title="isToday ? txt.todayForbid : ''">
+          <n-button size="small" type="error" :disabled="isToday" @click="deleteData">
+            {{ txt.deleteBtn }}
+          </n-button>
+        </span>
       </n-space>
     </div>
 
@@ -25,7 +30,7 @@
         <n-tag :bordered="false" :style="{ background: 'transparent', color: '#18a058', border: '1px solid #18a058' }">
           🖱 {{ txt.activeTag }} {{ formatDuration(activeTotalMs) }}
         </n-tag>
-        <n-tag :bordered="false" :style="{ background: 'transparent', color: '#2080f0', border: '1px solid #2080f0' }">
+        <n-tag :bordered="false" :style="{ background: 'transparent', color: '#6a5acd', border: '1px solid #6a5acd' }">
           💤 {{ txt.idleTag }} {{ formatDuration(idleTotalMs) }}
         </n-tag>
         <n-tag :bordered="false" :style="{ background: 'transparent', color: '#666', border: '1px solid #666' }">
@@ -34,14 +39,23 @@
       </n-space>
     </div>
 
-    <!-- 24h 时间轴 -->
+    <!-- 合并图：上半活动时间轴（140px）+ 下半应用时间轴（≈93px = 2/3 × 140）-->
     <n-card :title="timelineTitle" style="margin-top: 4px;">
-      <div ref="chartRef" style="height: 140px; width: 100%;"></div>
+      <div ref="chartRef" :style="{ height: chartTotalHeight + 'px', width: '100%' }"></div>
+      <!-- 图例 -->
+      <div style="display:flex; gap: 12px; flex-wrap:wrap; font-size:12px; color:#888; margin-top: 4px;">
+        <span><span style="display:inline-block;width:14px;height:10px;background:#4a4a4a;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeOff }}</span>
+        <span><span style="display:inline-block;width:14px;height:10px;background:#9d9d9d;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeShutdown }}</span>
+        <span><span style="display:inline-block;width:14px;height:10px;background:#18a058;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeBoot }}</span>
+        <span><span style="display:inline-block;width:14px;height:10px;background:#6a5acd;vertical-align:middle;margin-right:4px"></span>{{ txt.timelineBadgeIdle }}</span>
+        <span><span style="display:inline-block;width:14px;height:10px;background:#18a058;vertical-align:middle;margin-right:4px;border:1px solid #2fc25b"></span>{{ txt.timelineBadgeActive }}</span>
+        <span style="margin-left:auto;color:#999">{{ txt.appAxisTitle }}</span>
+      </div>
     </n-card>
 
     <!-- ACTIVE 段详情：App 使用时间 -->
     <div style="margin-top: 12px;">
-      <n-collapse :default-expanded-names="['active-0']" accordion>
+      <n-collapse v-model:expanded-names="expandedNames" accordion>
         <n-collapse-item
           v-for="(seg, idx) in activeSegments"
           :key="idx"
@@ -54,7 +68,6 @@
               <span style="color: #999;">({{ formatDuration(seg.duration) }})</span>
             </n-space>
           </template>
-          <!-- 该时间段内 App 使用汇总 -->
           <div v-if="getSegmentApps(seg).length > 0">
             <n-data-table
               :columns="appColumns"
@@ -75,8 +88,8 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, onMounted, onUnmounted, computed, watch, h } from 'vue';
-import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable } from 'naive-ui';
+import { defineComponent, ref, onMounted, onUnmounted, computed, watch, nextTick, h } from 'vue';
+import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, useMessage, useDialog } from 'naive-ui';
 import * as echarts from 'echarts';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -94,9 +107,12 @@ const i18n = {
     activeTag: '活跃',
     idleTag: '空闲',
     offTag: '关机',
-    timelineTitle: '活动时间轴',
+    timelineTitle: '活动时间轴/应用程序轴',
+    appAxisTitle: '应用（彩色=活跃段内使用，灰=非活跃）',
     tableApp: '应用',
     tablePath: '路径',
+    tableStart: '开始',
+    tableEnd: '结束',
     tableDuration: '时长',
     tablePercent: '占比',
     activeBadge: '活跃',
@@ -112,6 +128,13 @@ const i18n = {
     durH: '小时',
     durM: '分',
     durS: '秒',
+    deleteBtn: '删除',
+    confirmTitle: '确认删除',
+    confirmMsg: '确定要删除 {date} 的活动时间线数据吗？此操作不可恢复。',
+    delSuccess: '删除成功，已删除 {n} 条记录',
+    delFail: '删除失败：{msg}',
+    todayForbid: '当天数据不允许删除',
+    nowLabel: '现在',
   },
   'en-US': {
     today: 'Today',
@@ -121,9 +144,12 @@ const i18n = {
     activeTag: 'Active',
     idleTag: 'Idle',
     offTag: 'Off',
-    timelineTitle: 'Activity Timeline',
+    timelineTitle: 'Activity Timeline/App Timeline',
+    appAxisTitle: 'App timeline (colored = active, gray = inactive)',
     tableApp: 'App',
     tablePath: 'Path',
+    tableStart: 'Start',
+    tableEnd: 'End',
     tableDuration: 'Duration',
     tablePercent: '%',
     activeBadge: 'ACTIVE',
@@ -139,6 +165,13 @@ const i18n = {
     durH: 'h',
     durM: 'm',
     durS: 's',
+    deleteBtn: 'Delete',
+    confirmTitle: 'Confirm delete',
+    confirmMsg: 'Delete timeline data for {date}? This cannot be undone.',
+    delSuccess: 'Deleted successfully, {n} records removed',
+    delFail: 'Delete failed: {msg}',
+    todayForbid: 'Today data cannot be deleted',
+    nowLabel: 'Now',
   },
 };
 const typeLabelKey: Record<string, keyof typeof i18n['zh-CN']> = {
@@ -153,16 +186,18 @@ function dayjsToLang(lang: string) {
   return lang === 'zh-CN' ? 'zh-cn' : 'en';
 }
 
+// 10 种有区分度的颜色
+const appColorPalette = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc', '#ff9f40'];
+
 export default defineComponent({
   name: 'Timeline',
   components: { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable },
   setup() {
     const store = useAustinStore();
-    // 同步 dayjs locale
+    const message = useMessage();
+    const myDialog = useDialog();
     dayjs.locale(dayjsToLang(store.lang || 'zh-CN'));
-    watch(() => store.lang, (l) => {
-      dayjs.locale(dayjsToLang(l || 'zh-CN'));
-    });
+    watch(() => store.lang, (l) => { dayjs.locale(dayjsToLang(l || 'zh-CN')); });
     const lang = computed(() => store.lang || 'zh-CN');
     const txt = computed(() => i18n[lang.value as keyof typeof i18n] || i18n['zh-CN']);
 
@@ -170,35 +205,42 @@ export default defineComponent({
     let chart: echarts.ECharts | null = null;
 
     // === 状态 ===
-    const curDate = ref<number>(Date.now()); // 毫秒时间戳
+    const curDate = ref<number>(Date.now());
     const idleMinutes = ref<number>(3);
-
-    const timeline = ref<any[]>([]);       // 状态块列表
-    const appSegments = ref<any[]>([]);     // App 时间段列表
+    const timeline = ref<any[]>([]);
+    const appSegments = ref<any[]>([]);
+    const selectedActiveIdx = ref<number>(-1);
+    const expandedNames = ref<string[]>(['active-0']);
 
     // === 计算属性 ===
     const defaultDate = computed(() => Date.now());
     const dateStr = computed(() => dayjs(curDate.value).format('YYYY-MM-DD'));
     const dateLabel = computed(() => dayjs(curDate.value).format('YYYY-MM-DD dddd'));
+    const isToday = computed(() => dateStr.value === dayjs().format('YYYY-MM-DD'));
     const timelineTitle = computed(() => `${dateStr.value} · ${txt.value.timelineTitle}`);
+    const activeSegments = computed(() => timeline.value.filter(s => s.type === 'active'));
 
-    const activeSegments = computed(() =>
-      timeline.value.filter(s => s.type === 'active')
-    );
+    // 主状态轴 140px，App 轴 2/3 × 140 ≈ 93px，加 grid padding + xAxis 文字
+    const chartTotalHeight = computed(() => {
+      const stateH = 140;
+      const appH = Math.round(stateH * 2 / 3);
+      return stateH + appH + 70; // 70 = grid top(6) + bottom(30) + 两行间距
+    });
 
-    const runTotalMs = computed(() =>
-      timeline.value.filter(s => ['active', 'idle', 'boot', 'shutdown'].includes(s.type))
-        .reduce((a, s) => a + (s.duration || 0), 0)
-    );
-    const activeTotalMs = computed(() =>
-      timeline.value.filter(s => s.type === 'active').reduce((a, s) => a + (s.duration || 0), 0)
-    );
-    const idleTotalMs = computed(() =>
-      timeline.value.filter(s => s.type === 'idle').reduce((a, s) => a + (s.duration || 0), 0)
-    );
-    const offTotalMs = computed(() =>
-      timeline.value.filter(s => s.type === 'off').reduce((a, s) => a + (s.duration || 0), 0)
-    );
+    const runTotalMs = computed(() => timeline.value.filter(s => ['active', 'idle', 'boot', 'shutdown'].includes(s.type)).reduce((a, s) => a + (s.duration || 0), 0));
+    const activeTotalMs = computed(() => timeline.value.filter(s => s.type === 'active').reduce((a, s) => a + (s.duration || 0), 0));
+    const idleTotalMs = computed(() => timeline.value.filter(s => s.type === 'idle').reduce((a, s) => a + (s.duration || 0), 0));
+    const offTotalMs = computed(() => timeline.value.filter(s => s.type === 'off').reduce((a, s) => a + (s.duration || 0), 0));
+
+    // 全天 App → 颜色映射（图表和表格共用，相同 App 固定同色）
+    const allAppColorMap = computed(() => {
+      const dur: Record<string, number> = {};
+      appSegments.value.forEach(s => { dur[s.appPath] = (dur[s.appPath] || 0) + (s.duration || 0); });
+      const keys = Object.keys(dur).sort((a, b) => dur[b] - dur[a]);
+      const map: Record<string, string> = {};
+      keys.forEach((p, i) => { map[p] = appColorPalette[i % appColorPalette.length]; });
+      return map;
+    });
 
     // === 工具函数 ===
     function formatTime(ts: number) {
@@ -216,25 +258,20 @@ export default defineComponent({
       return `${s}${t.durS}`;
     }
     function shiftDate(dir: number) {
-      if (dir === 0) {
-        curDate.value = Date.now();
-      } else {
-        curDate.value = dayjs(curDate.value).add(dir, 'day').valueOf();
-      }
+      if (dir === 0) curDate.value = Date.now();
+      else curDate.value = dayjs(curDate.value).add(dir, 'day').valueOf();
     }
 
-    // 颜色映射 — ACTIVE 段用 4 种绿色区分
     const typeColor: Record<string, string | string[]> = {
       off: '#4a4a4a',
       boot: '#18a058',
-      active: ['#18a058', '#2fc25b', '#32c397', '#73d13d'], // 4 种绿色轮询
-      idle: '#2080f0',
+      active: ['#18a058', '#2fc25b', '#32c397', '#73d13d'],
+      idle: '#6a5acd',
       shutdown: '#9d9d9d',
     };
-    let _activeCounter = 0;
     const typeLabel = (t: string) => txt.value[typeLabelKey[t]] || t;
 
-    // === ECharts 渲染 ===
+    // === 合并图：上半状态轴 + 下半 App 轴 ===
     function renderChart() {
       if (!chartRef.value) return;
       if (!chart) chart = echarts.init(chartRef.value, store.myTheme === 'dark' ? 'dark' : undefined);
@@ -243,12 +280,14 @@ export default defineComponent({
       const dayEnd = dayjs(curDate.value).endOf('day').valueOf();
       const daySpan = dayEnd - dayStart;
 
-      // 构造 custom series 数据：每个 segment 对应一个矩形
+      // 未来时间段边界
+      const nowPct = Math.min(((Date.now() - dayStart) / daySpan) * 100, 100);
+
+      // === 主 timeline series（y: 0 ~ 0.4）===
       let activeIdx = 0;
-      const data = timeline.value.map((seg) => {
-        const left = ((seg.start - dayStart) / daySpan) * 100;   // 0-100 %
+      const rawSegs = timeline.value.map((seg) => {
+        const left = ((seg.start - dayStart) / daySpan) * 100;
         const width = ((seg.end - seg.start) / daySpan) * 100;
-        // ACTIVE 段 4 种绿色轮询
         let color: string;
         if (seg.type === 'active') {
           const palette = typeColor.active as string[];
@@ -257,39 +296,82 @@ export default defineComponent({
         } else {
           color = typeColor[seg.type] as string || '#888';
         }
-        return {
-          value: [left, 0, width, 100], // [x%, y, width%, height]
-          itemStyle: { color },
-          seg,
-        };
+        const curActiveIdx = seg.type === 'active' ? activeIdx - 1 : -1;
+        return { left, width, color, seg, curActiveIdx };
       });
+      const segColors = rawSegs.map(d => d.color);
+      const segTypes = rawSegs.map(d => d.seg.type);
+      const segAIdx = rawSegs.map(d => d.curActiveIdx);
+      const segData = rawSegs.map(d => ({ value: [d.left, 0, d.width, 100] }));
+
+      // === App timeline series（y: 0.55 ~ 1.0）===
+      // 过滤：选中活跃段时只显示该段内的 App，否则显示全天
+      let filteredApps = appSegments.value;
+      let xMin = 0, xMax = 100;
+      if (selectedActiveIdx.value >= 0 && activeSegments.value[selectedActiveIdx.value]) {
+        const seg = activeSegments.value[selectedActiveIdx.value];
+        filteredApps = appSegments.value.filter(s => s.start >= seg.start && s.end <= seg.end);
+        xMin = ((seg.start - dayStart) / daySpan) * 100;
+        xMax = ((seg.end - dayStart) / daySpan) * 100;
+      }
+      // App 颜色分配（10 种轮流，相同 App 固定同色 — 用全天 computed map）
+      const appColorMap = allAppColorMap.value;
+
+      const rawApps = filteredApps.map(seg => {
+        const left = ((seg.start - dayStart) / daySpan) * 100;
+        const width = ((seg.end - seg.start) / daySpan) * 100;
+        return { left, width, color: appColorMap[seg.appPath] || '#888', seg };
+      });
+      const appColors = rawApps.map(r => r.color);
+      const appData = rawApps.map(r => ({ value: [r.left, 0, r.width, 100] }));
 
       const option: any = {
-        grid: { top: 4, bottom: 30, left: 34, right: 34 },
+        grid: { top: 6, bottom: 32, left: 34, right: 34, height: '80%' },
         tooltip: {
           trigger: 'item',
           formatter: (params: any) => {
-            const seg = params.data.seg;
-            return `<b>${typeLabel(seg.type)}</b><br/>
-              ${formatTime(seg.start)} — ${formatTime(seg.end)}<br/>
-              ${txt.value.timelineBadgeDuration || 'Duration'}：${formatDuration(seg.duration)}`;
-          }
+            const idx = params.dataIndex ?? 0;
+            if (params.seriesIndex === 0) {
+              const seg = rawSegs[idx]?.seg;
+              if (!seg) return '';
+              return `<b>${typeLabel(seg.type)}</b><br/>
+                ${formatTime(seg.start)} — ${formatTime(seg.end)}<br/>
+                ${txt.value.timelineBadgeDuration}：${formatDuration(seg.duration)}`;
+            } else if (params.seriesIndex === 1) {
+              const s = rawApps[idx]?.seg;
+              if (!s) return '';
+              const appName = appPath2Name(s.appPath, store.data?.dataSetting?.appNameList ?? '{}');
+              return `<b>${appName}</b><br/>
+                <span style="color:#999;font-size:11px">${s.appPath}</span><br/>
+                ${formatTime(s.start)} — ${formatTime(s.end)}<br/>
+                ${txt.value.timelineBadgeDuration}：${formatDuration(s.duration)}`;
+            }
+            return '';
+          },
         },
         xAxis: {
           type: 'value',
-          min: 0, max: 100,
+          min: xMin,
+          max: xMax,
           axisLabel: {
             formatter: (pct: number) => {
               const ts = dayStart + (daySpan * pct / 100);
               return dayjs(ts).format('HH:mm');
             },
-            interval: 25,
             margin: 6,
             fontSize: 11,
           },
           axisTick: { show: true, length: 3 },
           axisLine: { show: false },
-          splitLine: { show: true, lineStyle: { type: 'dashed', opacity: 0.5 } },
+          splitLine: {
+            show: true,
+            interval: 0,
+            lineStyle: {
+              type: 'dashed',
+              color: store.myTheme === 'dark' ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.20)',
+              width: 1,
+            },
+          },
         },
         yAxis: {
           type: 'value',
@@ -301,52 +383,144 @@ export default defineComponent({
           axisTick: { show: false },
           splitLine: { show: false },
         },
-        series: [{
-          type: 'custom',
-          renderItem: (params: any, api: any) => {
-            // 用 x% 坐标映射宽度，y 固定 0→1 占满 plot 区高度
-            const leftPct = api.value(0);
-            const widthPct = api.value(2);
-            const [x0] = api.coord([leftPct, 0]);
-            const [x1, topY] = api.coord([leftPct + widthPct, 1]);
-            const [, botY] = api.coord([0, 0]);
-            return {
-              type: 'rect',
-              shape: {
-                x: x0,
-                y: topY,
-                width: Math.max(x1 - x0, 1),
-                height: Math.max(botY - topY, 1),
+        series: [
+          // Series 0 — 状态块（上方 0.55~1.0，y=1 是顶部）
+          {
+            type: 'custom',
+            renderItem: (params: any, api: any) => {
+              if (!params || !api) return null;
+              const idx = params.dataIndex ?? 0;
+              const leftPct = api.value(0);
+              const widthPct = api.value(2);
+              const [x0, topY] = api.coord([leftPct, 1.0]);
+              const [x1, botY] = api.coord([leftPct + widthPct, 0.55]);
+              const color = segColors[idx] || '#888';
+              const segType = segTypes[idx];
+              const aIdx = segAIdx[idx];
+              const isSelected = aIdx === selectedActiveIdx.value && segType === 'active';
+              let opacity = 1;
+              if (selectedActiveIdx.value >= 0 && !isSelected && segType === 'active') opacity = 0.4;
+              return {
+                type: 'rect',
+                shape: { x: x0, y: topY, width: Math.max(x1 - x0, 1), height: Math.max(botY - topY, 1) },
+                style: {
+                  fill: color, opacity,
+                  stroke: isSelected ? '#fff' : null,
+                  lineWidth: isSelected ? 2 : 0,
+                },
+              };
+            },
+            encode: { x: [0, 2], y: 1 },
+            data: segData,
+            name: 'state',
+            // 未来时间段灰色半透明覆盖 + now 红色竖线
+            ...(isToday.value ? {
+              markArea: {
+                silent: true,
+                z: 100,
+                itemStyle: {
+                  color: 'rgba(180,180,180,0.14)',
+                  borderColor: 'rgba(130,130,130,0.45)',
+                  borderWidth: 1,
+                  borderType: 'dashed',
+                },
+                data: [[
+                  { xAxis: Math.max(nowPct, xMin) },
+                  { xAxis: xMax, yAxis: 1 },
+                ]],
               },
-              style: api.style(),
-            };
+              markLine: {
+                silent: true,
+                symbol: 'none',
+                z: 90,
+                lineStyle: {
+                  type: 'solid',
+                  color: '#ff4d4f',
+                  width: 1.5,
+                },
+                data: [{ xAxis: nowPct }],
+              },
+            } : {}),
           },
-          encode: { x: [0, 2], y: 1 },
-          data,
-        }],
+          // Series 1 — App 块（下方 0~0.42）
+          {
+            type: 'custom',
+            renderItem: (params: any, api: any) => {
+              if (!params || !api) return null;
+              const idx = params.dataIndex ?? 0;
+              const leftPct = api.value(0);
+              const widthPct = api.value(2);
+              const [x0] = api.coord([leftPct, 0]);
+              const [x1, topY] = api.coord([leftPct + widthPct, 0.42]);
+              const [, botY] = api.coord([0, 0]);
+              const color = appColors[idx] || '#888';
+              return {
+                type: 'rect',
+                shape: {
+                  x: x0 + 1,
+                  y: topY + 1,
+                  width: Math.max(x1 - x0 - 2, 1),
+                  height: Math.max(botY - topY - 2, 1),
+                  r: 2,
+                },
+                style: { fill: color, opacity: 0.92 },
+              };
+            },
+            encode: { x: [0, 2], y: 1 },
+            data: appData,
+            name: 'apps',
+          },
+        ],
       };
 
       chart.setOption(option, true);
 
-      // 图例区域
-      const legendHtml = ['off', 'boot', 'active', 'idle', 'shutdown']
-        .map(t => `<span style="display:inline-block;margin-right:12px;">
-          <span style="display:inline-block;width:14px;height:10px;background:${typeColor[t]};vertical-align:middle;margin-right:4px;border-radius:2px;"></span>
-          ${typeLabel[t]}</span>`)
-        .join('');
-      // echarts 自带 legend 可能与 custom series 不兼容，用简单 DOM 提示
-      // 不过已经在概览里用 tag 显示了，这里就简单点
+      // 点击联动 — 点状态块
+      chart.off('click');
+      chart.on('click', (params: any) => {
+        const seriesIdx = params.seriesIndex;
+        const idx = params.dataIndex;
+        if (seriesIdx === 0) {
+          const d = rawSegs[idx];
+          if (!d) return;
+          if (d.seg.type === 'active') {
+            // 再次点击同一活跃段 → 折叠
+            if (d.curActiveIdx === selectedActiveIdx.value) unfocusActiveSegment();
+            else focusActiveSegment(d.curActiveIdx);
+          } else {
+            // 点击非活跃段 → 折叠
+            if (selectedActiveIdx.value >= 0) unfocusActiveSegment();
+          }
+        } else if (seriesIdx === 1) {
+          // 点 App 块 → 定位到它所在的活跃段（toggle 逻辑同上）
+          const appSeg = rawApps[idx]?.seg;
+          if (!appSeg) return;
+          const matchIdx = activeSegments.value.findIndex(a => appSeg.start >= a.start && appSeg.end <= a.end);
+          if (matchIdx < 0) return;
+          if (matchIdx === selectedActiveIdx.value) unfocusActiveSegment();
+          else focusActiveSegment(matchIdx);
+        }
+      });
     }
 
-    function resizeChart() { chart?.resize(); }
+    function focusActiveSegment(idx: number) {
+      if (idx < 0) { unfocusActiveSegment(); return; }
+      selectedActiveIdx.value = idx;
+      expandedNames.value = ['active-' + idx];
+      nextTick(() => { renderChart(); chart?.resize(); });
+    }
+    function unfocusActiveSegment() {
+      if (selectedActiveIdx.value < 0) return;
+      selectedActiveIdx.value = -1;
+      expandedNames.value = activeSegments.value.length > 0 ? ['active-0'] : [];
+      nextTick(() => { renderChart(); chart?.resize(); });
+    }
 
-    // === 数据获取 ===
     async function refresh() {
       if (refreshing) return;
       refreshing = true;
       const date = dateStr.value;
       const idleMs = Math.round(idleMinutes.value * 60_000);
-
       try {
         const [tl, apps] = await Promise.all([
           ajax('timeline', { date, idleThresholdMs: idleMs }),
@@ -354,69 +528,102 @@ export default defineComponent({
         ]);
         timeline.value = Array.isArray(tl) ? tl : [];
         appSegments.value = Array.isArray(apps) ? apps : [];
+        if (selectedActiveIdx.value >= activeSegments.value.length) selectedActiveIdx.value = -1;
         renderChart();
       } catch (e) {
         console.error('timeline refresh error', e);
         timeline.value = [];
         appSegments.value = [];
         renderChart();
-      } finally {
-        refreshing = false;
-      }
+      } finally { refreshing = false; }
     }
 
-    // === 某段活跃期间的 App 统计 ===
-    function getSegmentApps(seg: any) {
-      const segs = appSegments.value.filter(a =>
-        a.start >= seg.start && a.end <= seg.end
-      );
-      if (segs.length === 0) return [];
-
-      // 按 appPath 聚合 duration
-      const agg: Record<string, number> = {};
-      segs.forEach(s => {
-        agg[s.appPath] = (agg[s.appPath] || 0) + (s.duration || 0);
+    function deleteData() {
+      if (isToday.value) { message.warning(txt.value.todayForbid); return; }
+      const t = txt.value;
+      myDialog.warning({
+        title: t.confirmTitle,
+        content: t.confirmMsg.replace('{date}', dateStr.value),
+        positiveText: t.deleteBtn,
+        positiveButtonProps: { type: 'error' },
+        maskClosable: false,
+        onPositiveClick: async () => {
+          try {
+            const r = await ajax('deleteTimeline', { date: dateStr.value });
+            if (r && r.ok) { message.success(t.delSuccess.replace('{n}', String(r.deleted ?? 0))); await refresh(); }
+            else message.error(t.delFail.replace('{msg}', (r && r.msg) || 'unknown'));
+          } catch (e: any) { message.error(t.delFail.replace('{msg}', e?.message || 'error')); }
+        },
       });
-      const total = Object.values(agg).reduce((a, b) => a + b, 0);
+    }
 
+    function getSegmentApps(seg: any) {
+      const segs = appSegments.value.filter(a => a.start >= seg.start && a.end <= seg.end);
+      if (segs.length === 0) return [];
+      const agg: Record<string, { dur: number; start: number; end: number }> = {};
+      segs.forEach(s => {
+        const a = agg[s.appPath] || (agg[s.appPath] = { dur: 0, start: s.start, end: s.end });
+        a.dur += s.duration || 0;
+        if (s.start < a.start) a.start = s.start;
+        if (s.end > a.end) a.end = s.end;
+      });
+      const total = Object.values(agg).reduce((a, b) => a + b.dur, 0);
+      const toHMS = (ts: number) => {
+        const d = new Date(ts);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      };
       return Object.entries(agg)
-        .map(([path, dur]) => ({
+        .map(([path, v]) => ({
           appPath: path,
           appName: appPath2Name(path, store.data?.dataSetting?.appNameList ?? '{}'),
-          duration: dur,
-          durationText: formatDuration(dur),
-          percent: total > 0 ? ((dur / total) * 100).toFixed(1) + '%' : '-',
+          color: allAppColorMap.value[path] || '#888',
+          duration: v.dur,
+          durationText: formatDuration(v.dur),
+          startTime: toHMS(v.start),
+          endTime: toHMS(v.end),
+          percent: total > 0 ? ((v.dur / total) * 100).toFixed(1) + '%' : '-',
         }))
         .sort((a, b) => b.duration - a.duration);
     }
 
-    // App 详情表格列（语言相关）
     const appColumns = computed<any>(() => [
-      { title: txt.value.tableApp, key: 'appName', width: 180 },
-      { title: txt.value.tablePath, key: 'appPath', ellipsis: { tooltip: true } },
+      {
+        title: txt.value.tableApp,
+        key: 'appName',
+        width: 200,
+        sorter: (a: any, b: any) => a.appName.localeCompare(b.appName),
+        render: (row: any) => {
+          const color = row.color || '#888';
+          return h('span', { style: 'display:inline-flex;align-items:center;gap:6px' }, [
+            h('span', { style: 'width:10px;height:10px;background:' + color + ';border-radius:2px;flex-shrink:0' }),
+            row.appName,
+          ]);
+        },
+      },
+      { title: txt.value.tablePath, key: 'appPath', ellipsis: { tooltip: true }, sorter: (a: any, b: any) => a.appPath.localeCompare(b.appPath) },
+      { title: txt.value.tableStart, key: 'startTime', width: 80, sorter: (a: any, b: any) => a.startTime.localeCompare(b.startTime) },
+      { title: txt.value.tableEnd, key: 'endTime', width: 80, sorter: (a: any, b: any) => a.endTime.localeCompare(b.endTime) },
       { title: txt.value.tableDuration, key: 'durationText', width: 120, sorter: (a: any, b: any) => a.duration - b.duration },
-      { title: txt.value.tablePercent, key: 'percent', width: 80 },
+      { title: txt.value.tablePercent, key: 'percent', width: 80, sorter: (a: any, b: any) => parseFloat(a.percent) - parseFloat(b.percent) },
     ]);
 
-    // === 生命周期 ===
     let resizeObserver: ResizeObserver | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let refreshing = false;
-    const isToday = () => dateStr.value === dayjs().format('YYYY-MM-DD');
     const startPoll = () => {
       if (pollTimer) return;
-      pollTimer = setInterval(() => {
-        if (!refreshing && isToday()) refresh();
-      }, 60_000);
+      pollTimer = setInterval(() => { if (!refreshing && isToday.value) refresh(); }, 60_000);
     };
-    const stopPoll = () => {
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-    };
+    const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+
     onMounted(() => {
       refresh();
-      resizeObserver = new ResizeObserver(resizeChart);
-      if (chartRef.value) resizeObserver.observe(chartRef.value);
-      if (isToday()) startPoll();
+      nextTick(() => {
+        resizeObserver = new ResizeObserver(() => chart?.resize());
+        if (chartRef.value) resizeObserver.observe(chartRef.value);
+      });
+      if (isToday.value) startPoll();
     });
     onUnmounted(() => {
       stopPoll();
@@ -425,22 +632,18 @@ export default defineComponent({
       chart = null;
     });
     watch(() => dateStr.value, () => {
-      refresh();
-      // 切换到当天 → 启动轮询；切到历史日期 → 停
-      if (isToday()) startPoll(); else stopPoll();
+      refresh(); selectedActiveIdx.value = -1;
+      if (isToday.value) startPoll(); else stopPoll();
     });
     watch(idleMinutes, () => refresh());
 
     return {
-      store, chartRef,
-      curDate, idleMinutes, defaultDate,
+      store, chartRef, curDate, idleMinutes, defaultDate,
       timeline, appSegments,
-      dateLabel, dateStr, timelineTitle,
-      activeSegments,
+      dateLabel, dateStr, timelineTitle, activeSegments, isToday,
       runTotalMs, activeTotalMs, idleTotalMs, offTotalMs,
-      shiftDate, refresh,
-      formatTime, formatDuration,
-      getSegmentApps, appColumns,
+      shiftDate, refresh, deleteData, formatTime, formatDuration,
+      getSegmentApps, appColumns, expandedNames, chartTotalHeight,
       txt,
     };
   },

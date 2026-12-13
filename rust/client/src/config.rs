@@ -255,6 +255,7 @@ pub struct Config {
     pub hide_in_win_pwd: bool,
     pub stat_proc_info: bool,
     pub timeline_merge_window_sec: i32,
+    pub timeline_record_enabled: bool,
     pub default_lang: String,
     pub pre_app_name_enable: bool,
     pub pre_app_name_list: Vec<PreAppRule>, // 替换规则（含预编译正则）
@@ -490,6 +491,7 @@ impl Config {
             hide_in_win_pwd: Self::desc_read_bool(&user_ini, desc, "common", "hideInWinPwd", false),
             stat_proc_info: Self::desc_read_bool(&user_ini, desc, "common", "statProcInfo", true),
             timeline_merge_window_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelineMergeWindowSec", 5).clamp(1, 60),
+            timeline_record_enabled: Self::desc_read_bool(&user_ini, desc, "common", "timelineRecordEnabled", true),
             default_lang: Self::desc_read(&user_ini, desc, "common", "defaultLang", "zh-CN"),
             pre_app_name_enable,
             pre_app_name_list,
