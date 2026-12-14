@@ -1628,8 +1628,10 @@ pub fn compute_app_segments(
     date: &str,
     idle_threshold_ms: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let events = query_system_events(db_path, date, Some("input"))?;
+    // input + prevent_sleep 都算活跃事件（prevent_sleep 表示系统有应用阻止休眠，等同活跃）
+    let events = query_system_events(db_path, date, None)?;
     let mut pts: Vec<(i64, String)> = events.iter()
+        .filter(|e| e["evt"] == "input" || e["evt"] == "prevent_sleep")
         .filter_map(|e| {
             let ts = e["ts"].as_i64()?;
             let path = e["appPath"].as_str()?.to_string();
