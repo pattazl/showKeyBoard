@@ -5,7 +5,7 @@
 //! 与 Windows 的低级钩子一样，回调只做最轻量的状态更新与入队，
 //! 字符串处理、配置读取、界面显示与统计上报都在消费线程完成。
 #![allow(dead_code)]
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 

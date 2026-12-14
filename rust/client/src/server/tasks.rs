@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Duration as ChronoDuration, Local, TimeZone};
+use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveDateTime, TimeZone};
 use futures_util::FutureExt;
 use log::{info, warn};
 
@@ -677,8 +677,10 @@ fn backup_core(
         if name.as_str() < current_file.as_str() && name.as_str() > max_file.as_str() {
             // 同时解析时间戳用于 4h 判断
             if let Some(ts_str) = name.get(4..23) {
-                if let Ok(ts) = Local.datetime_from_str(ts_str, fmt_full) {
-                    max_file_ts = Some(ts);
+                if let Ok(naive) = NaiveDateTime::parse_from_str(ts_str, fmt_full) {
+                    if let Some(ts) = naive.and_local_timezone(Local).single() {
+                        max_file_ts = Some(ts);
+                    }
                 }
             }
             max_file = name;
