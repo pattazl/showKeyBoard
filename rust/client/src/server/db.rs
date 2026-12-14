@@ -1139,15 +1139,18 @@ WHERE NOT EXISTS (
 // ============== System Event Operations (Manic Time) ==============
 
 /// 写入一条 system_event（同步，可从任何线程调用）。
-/// ts: 毫秒时间戳；evt: 'boot' | 'shutdown' | 'input' | 'idle_start'
-/// merge_window_ms: input 事件在同窗口内只保留最新一条（避免每次按键都插数据库）。仅对 evt='input' 生效。
+/// ts: 毫秒时间戳；evt: 'boot' | 'shutdown' | 'input' | 'idle_start' | 'prevent_sleep'
+/// merge_window_ms: input 事件的合并窗口 ms（**合并判断已在 server::write_input_event 上层用内存完成**，
+/// 此处仅保留参数签名兼容性；任何传入值都会被忽略，直接 INSERT）。
+///
+/// 所有事件类型统一：ts 是主键，INSERT OR REPLACE 语义。
 pub fn write_system_event(
     db_path: &str,
     ts: i64,
     evt: &str,
     app_path: Option<&str>,
     note: Option<&str>,
-    merge_window_ms: Option<i64>,
+    _merge_window_ms: Option<i64>,
 ) -> Result<(), String> {
     let shared = shared_conn(db_path)?;
     let conn = lock_conn(&shared);
@@ -1158,25 +1161,10 @@ pub fn write_system_event(
         .map(|dt| dt.format("%Y-%m-%d").to_string())
         .unwrap_or_default();
 
-    // input 事件窗口内同进程 → 替换旧记录（只保留最新一条前台 app）
-    if evt == "input" {
-        let window = merge_window_ms.unwrap_or(5_000).max(500); // 最低 500ms，防误配 0
-        conn.execute(
-            "DELETE FROM system_event WHERE evt = 'input' AND app_path IS ?1 AND ts >= ?2",
-            params![app_path, ts - window],
-        ).map_err(|e| e.to_string())?;
-    }
-
     conn.execute(
         "INSERT OR REPLACE INTO system_event (ts, date, evt, app_path, note) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            ts,
-            date,
-            evt,
-            app_path,
-            note,
-        ],
+        params![ts, date, evt, app_path, note],
     ).map_err(|e| e.to_string())?;
     Ok(())
 }

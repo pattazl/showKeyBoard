@@ -380,7 +380,8 @@ pub fn push_txt(shared: &Shared, txt: &str, is_mouse: bool) {
                 None
             };
             let merge_sec = cfg.timeline_merge_window_sec;
-            crate::server::write_input_event(app_path, Some(merge_sec));
+            let merge_strict = cfg.timeline_merge_window_strict;
+            crate::server::write_input_event(app_path, Some(merge_sec), merge_strict);
         }
         stats.record_key(&cfg, txt, is_mouse);
     }
@@ -391,9 +392,10 @@ pub fn push_txt(shared: &Shared, txt: &str, is_mouse: bool) {
 /// 有实际位移（dist > 0）会额外写一条 input 事件到 timeline，让鼠标移动也标记为活跃。
 pub fn add_mouse_distance(shared: &Shared, x: i32, y: i32) {
     // 先读取配置，避免后续 stats→cfg 锁顺序形成 AB-BA 死锁
-    let (timeline_on, mouse_move_as_active, merge_sec) = {
+    let (timeline_on, mouse_move_as_active, merge_sec, merge_strict) = {
         let cfg = shared.cfg.read().unwrap();
-        (cfg.timeline_record_enabled, cfg.timeline_mouse_move_active, cfg.timeline_merge_window_sec)
+        (cfg.timeline_record_enabled, cfg.timeline_mouse_move_active,
+         cfg.timeline_merge_window_sec, cfg.timeline_merge_window_strict)
     };
 
     let bounds = *shared.screen_bounds.lock().unwrap();
@@ -428,6 +430,6 @@ pub fn add_mouse_distance(shared: &Shared, x: i32, y: i32) {
             let cfg = shared.cfg.read().unwrap();
             crate::server::resolve_app_path(&cfg)
         };
-        crate::server::write_input_event(app_path, Some(merge_sec));
+        crate::server::write_input_event(app_path, Some(merge_sec), merge_strict);
     }
 }

@@ -23,10 +23,26 @@ use tower_http::services::ServeDir;
 
 use log::{info, warn};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 
 /// 最近一次 input 事件的时间戳（毫秒），供阻止休眠检测线程判断是否需要跳过。
 /// input 本身就代表用户活跃，有 input 时无需再查询 powercfg。
 static LAST_INPUT_TS: AtomicI64 = AtomicI64::new(0);
+
+/// 最近一次**真正写入 DB** 的 input 事件快照：
+///   (insert_ts, insert_path, last_path_change_ts)
+/// 三个字段：
+///   insert_ts / insert_path:    mergeWindow 合并判断用（窗口内 同path → SKIP）
+///   last_path_change_ts:       抖动抑制用（连续 path 切换间隔 < 300ms → SKIP）
+///
+/// INSERT 触发条件（全部满足才 INSERT）：
+///   1. 窗口过期  OR  path 变了
+///   2. 如果 path 变了 → 两次 path 变化间隔 ≥ PATH_CHANGE_MIN_GAP
+static LAST_INPUT_INSERT: Mutex<(i64, Option<String>, i64)> = Mutex::new((0, None, 0));
+
+/// path 变化抖动抑制阈值（ms）：两次 path 切换间隔小于此值视为抖动，跳过。
+/// 正常 Alt+Tab 切换 ≥ 1s，快速拖动/手滑 Alt+Tab 一般 < 300ms。
+const PATH_CHANGE_MIN_GAP_MS: i64 = 300;
 
 pub type AppState = Arc<RwLock<SharedState>>;
 
@@ -434,19 +450,81 @@ pub fn write_shutdown_event(note: Option<&str>) {
     handlers::write_shutdown_event(&db, note);
 }
 
-/// 进程内：每次键鼠事件时写一条 input event（合并窗口内同进程自动合并）
-/// app_path：当前前台进程路径。None 表示没有路径信息（stat_proc_info 关闭或锁屏）。
-/// merge_window_sec：同进程 input 事件合并窗口（秒），None → 默认 5 秒
-pub fn write_input_event(app_path: Option<String>, merge_window_sec: Option<i32>) {
+/// 进程内：每次键鼠事件时写一条 input event（进程内纯内存判断，0 DB SELECT）。
+///
+/// merge_strict（忽略窗口内快速 App 切换）：
+///   true  → 窗口内 path 变化直接 SKIP，只保留窗口内**第一个** INSERT 的 path
+///           适合日常使用：Alt+Tab 手抖/快速切 App 不会产生杂散记录（默认）
+///   false → 窗口内 path 变化触发 INSERT（有 300ms 抖动抑制门槛）
+///           适合精确追踪每个 App 切换的场景
+///
+/// 无论哪种模式，窗口过期后都会 INSERT 新记录，last_insert 重置。
+pub fn write_input_event(
+    app_path: Option<String>,
+    merge_window_sec: Option<i32>,
+    merge_strict: bool,
+) {
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    // 记录最近 input 时间戳，供阻止休眠检测线程跳过不必要的 powercfg 调用
+    // 每次调用都更新，供阻止休眠线程用
     LAST_INPUT_TS.store(ts, Ordering::Relaxed);
+
+    let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000).unwrap_or(5_000);
+    let mut need_insert = false;
+
+    // 阶段 1：mergeWindow + path 判断
+    let mut path_changed = false;
+    {
+        let last = LAST_INPUT_INSERT.lock().unwrap();
+        let (ins_ts, ins_path) = (&last.0, &last.1);
+
+        if *ins_ts == 0 {
+            need_insert = true; // 从未 INSERT 过
+        } else if (ts - *ins_ts) > window_ms {
+            need_insert = true; // 窗口过期
+        } else if ins_path.as_ref() != app_path.as_ref() {
+            // 窗口内 path 变了：根据 merge_strict 决定
+            if merge_strict {
+                // 严格模式：窗口内只保留第一个 path，变化直接忽略
+                // 注意：不更新 last.2，让窗口内后续 path 变化继续被忽略
+                return; // 0 DB 写
+            } else {
+                path_changed = true; // 非严格：还要过抖动门槛
+            }
+        }
+        // 窗口内且 path 相同 → need_insert=false，跳过
+    }
+
+    // 阶段 2：抖动抑制（仅非严格模式下的 path_changed）
+    if path_changed {
+        let mut last = LAST_INPUT_INSERT.lock().unwrap();
+        let gap = ts - last.2;
+        if gap < PATH_CHANGE_MIN_GAP_MS {
+            // 抖动，跳过。更新 last.2 让下一次变化也继续受抑制
+            last.2 = ts;
+            return;
+        }
+        last.2 = ts;
+        need_insert = true;
+    }
+
+    if !need_insert {
+        return; // 窗口内 且 path 同 → 0 DB 写
+    }
+
+    // INSERT 新记录
     let Some(db) = db_path() else { return };
-    let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000);
-    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, window_ms);
+    {
+        let mut last = LAST_INPUT_INSERT.lock().unwrap();
+        last.0 = ts;
+        last.1 = app_path.clone();
+        if !path_changed {
+            last.2 = ts;
+        }
+    }
+    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, None);
 }
 
 /// 获取最近一次 input 事件的时间戳（毫秒），0 表示从未有过 input。

@@ -259,6 +259,12 @@ pub struct Config {
     pub timeline_respect_prevent_sleep: bool,
     pub timeline_prevent_sleep_poll_sec: i32,
     pub timeline_mouse_move_active: bool,
+    /// 是否忽略 mergeWindow 窗口内的其他应用快速切换（默认 true）。
+    /// true: 窗口内只保留第一个 INSERT 的 path，后续 path 变化全部 SKIP。
+    ///       适合日常使用，Alt+Tab 手抖/快速切 App 不会产生杂散记录。
+    /// false: path 变化会触发 INSERT（有 300ms 抖动抑制）。
+    ///       适合精确追踪每个 App 切换的场景。
+    pub timeline_merge_window_strict: bool,
     pub default_lang: String,
     pub pre_app_name_enable: bool,
     pub pre_app_name_list: Vec<PreAppRule>, // 替换规则（含预编译正则）
@@ -493,7 +499,8 @@ impl Config {
             remote_type: Self::desc_read_i32(&user_ini, desc, "common", "remoteType", 0),
             hide_in_win_pwd: Self::desc_read_bool(&user_ini, desc, "common", "hideInWinPwd", false),
             stat_proc_info: Self::desc_read_bool(&user_ini, desc, "common", "statProcInfo", true),
-            timeline_merge_window_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelineMergeWindowSec", 5).clamp(1, 60),
+            timeline_merge_window_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelineMergeWindowSec", 10).clamp(1, 60),
+            timeline_merge_window_strict: Self::desc_read_bool(&user_ini, desc, "common", "timelineMergeWindowStrict", true),
             timeline_record_enabled: Self::desc_read_bool(&user_ini, desc, "common", "timelineRecordEnabled", true),
             timeline_respect_prevent_sleep: Self::desc_read_bool(&user_ini, desc, "common", "timelineRespectPreventSleep", true),
             timeline_prevent_sleep_poll_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelinePreventSleepPollSec", 40).clamp(15, 90),

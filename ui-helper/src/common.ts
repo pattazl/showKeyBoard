@@ -51,7 +51,8 @@ async function ajax(path, data = null) {
 const boolArr = ['skipCtrlKey', 'recordMouseMove', 'needShowKey', 'needRecordKey', 'ctrlState', 'guiBgTrans',
   'guiTrans', 'guiEdge', 'guiDpiscale', 'hideInWinPwd', 'mergeControl', 'fillDate', 'statProcInfo',
   'mergeAppName', 'activeAppShow', 'preAppNameEnable', 'allKeySwitch', 'needTraytip'
-  , 'showKeyOnlyWeb', 'mergeChar', 'timelineRecordEnabled', 'timelineRespectPreventSleep', 'timelineMouseMoveActive']
+  , 'showKeyOnlyWeb', 'mergeChar', 'timelineRecordEnabled', 
+  'timelineRespectPreventSleep', 'timelineMouseMoveActive','timelineMergeWindowStrict']
 // 转换字符串为数字或boolean
 function str2Type(hash, flag) {
   for (const k in hash) {
@@ -730,7 +731,7 @@ function getFingerOption() {
       tooltip: {
         trigger: 'axis', formatter: (params: any) => {
           const p = params[0];
-          return `${p.name}${contentText.intro230}<br/>${listRowKey(p.name)}<br/>${contentText.intro115}: ${p.value}`;
+          return `${p.name}${(contentText as any).intro230}<br/>${listRowKey(p.name)}<br/>${(contentText as any).intro115}: ${p.value}`;
         }
       },
       xAxis: { type: 'value' },

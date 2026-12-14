@@ -143,52 +143,77 @@
                 <n-switch :round="false" v-model:value="allConfig.common.statProcInfo" />
               </template>
             </n-list-item>
-            <n-list-item v-if="allConfig.common.statProcInfo">{{ contentText.intro249 }}<span class="var-tag">timelineRecordEnabled</span><div class="intro">{{ contentText.intro250 }}</div>
-              <template #suffix>
-                <n-switch :round="false" v-model:value="allConfig.common.timelineRecordEnabled" />
-              </template>
-            </n-list-item>
-            <n-list-item v-if="allConfig.common.statProcInfo && allConfig.common.timelineRecordEnabled">{{ contentText.intro260 }}<span class="var-tag">timelineRespectPreventSleep</span><div class="intro">{{ contentText.intro261 }}</div>
-              <template #suffix>
-                <n-switch :round="false" v-model:value="allConfig.common.timelineRespectPreventSleep" />
-              </template>
-            </n-list-item>
-            <n-list-item v-if="allConfig.common.statProcInfo && allConfig.common.timelineRecordEnabled && allConfig.common.timelineRespectPreventSleep">{{ contentText.intro262 }}<span class="var-tag">timelinePreventSleepPollSec</span><div class="intro">{{ contentText.intro263 }}</div>
-              <template #suffix>
-                <n-input-number v-model:value="allConfig.common.timelinePreventSleepPollSec" :min="15" :max="Math.min(90, Math.max(2, (dataSetting.timelineIdleMinutes ?? 3) * 60 - 1))" :step="1" />
-              </template>
-            </n-list-item>
-            <n-list-item v-if="allConfig.common.timelineRecordEnabled">{{ contentText.intro264 }}<span class="var-tag">timelineMouseMoveActive</span><div class="intro">{{ contentText.intro265 }}</div>
-              <template #suffix>
-                <n-switch :round="false" v-model:value="allConfig.common.timelineMouseMoveActive" />
-              </template>
-            </n-list-item>
-            <n-list-item>{{ contentText.intro174 }}<span class="var-tag">activeAppShow</span>
-              <template #suffix>
-                <n-switch :round="false" v-model:value="allConfig.common.activeAppShow" />
-              </template>
-            </n-list-item>
-            <div v-show="allConfig.common.activeAppShow">
-              <n-list-item>{{ contentText.intro175 }}<span class="var-tag">activeAppShowX</span>
-                <template #suffix>
-                  <n-input-number v-model:value="allConfig.dialog.activeAppShowX" />
-                </template>
-              </n-list-item>
-              <n-list-item>{{ contentText.intro176 }}<span class="var-tag">activeAppShowY</span>
-                <template #suffix>
-                  <n-input-number v-model:value="allConfig.dialog.activeAppShowY" />
-                </template>
-              </n-list-item>
+            <div v-if="allConfig.common.statProcInfo" class="setting-group">
+              <div class="setting-subgroup">
+                <n-list-item>{{ contentText.intro174 }}<span class="var-tag">activeAppShow</span>
+                  <template #suffix>
+                    <n-switch :round="false" v-model:value="allConfig.common.activeAppShow" />
+                  </template>
+                </n-list-item>
+                <div v-show="allConfig.common.activeAppShow">
+                  <n-list-item>{{ contentText.intro175 }}<span class="var-tag">activeAppShowX</span>
+                    <template #suffix>
+                      <n-input-number v-model:value="allConfig.dialog.activeAppShowX" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item>{{ contentText.intro176 }}<span class="var-tag">activeAppShowY</span>
+                    <template #suffix>
+                      <n-input-number v-model:value="allConfig.dialog.activeAppShowY" />
+                    </template>
+                  </n-list-item>
+                </div>
+              </div>
+              <div class="setting-subgroup">
+                <n-list-item>{{ contentText.intro184 }}<span class="var-tag">preAppNameEnable</span>
+                  <template #suffix>
+                    <n-switch v-model:value="allConfig.common.preAppNameEnable" :round="false" />
+                  </template>
+                </n-list-item>
+                <n-list-item v-show="allConfig.common.preAppNameEnable">{{ contentText.intro148 }}<span class="var-tag">preAppNameList</span>
+                  <n-dynamic-input v-model:value="preAppNameListRef" preset="pair" :key-placeholder="contentText.intro146"
+                    :value-placeholder="contentText.intro185" />
+                </n-list-item>
+              </div>
+              <div class="setting-subgroup">
+                <n-list-item>{{ contentText.intro249 }}<span class="var-tag">timelineRecordEnabled</span><div class="intro">{{ contentText.intro250 }}</div>
+                  <template #suffix>
+                    <n-switch :round="false" v-model:value="allConfig.common.timelineRecordEnabled" />
+                  </template>
+                </n-list-item>
+                <div v-if="allConfig.common.timelineRecordEnabled" class="setting-subgroup">
+                  <n-list-item>{{ contentText.intro260 }}<span class="var-tag">timelineRespectPreventSleep</span><div class="intro">{{ contentText.intro261 }}</div>
+                    <template #suffix>
+                      <n-switch :round="false" v-model:value="allConfig.common.timelineRespectPreventSleep" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item v-if="allConfig.common.timelineRespectPreventSleep">{{ contentText.intro262 }}<span class="var-tag">timelinePreventSleepPollSec</span><div class="intro">{{ contentText.intro263 }}</div>
+                    <template #suffix>
+                      <n-input-number v-model:value="allConfig.common.timelinePreventSleepPollSec" :min="15" :max="Math.min(90, Math.max(2, (dataSetting.timelineIdleMinutes ?? 3) * 60 - 1))" :step="1" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item>{{ contentText.intro264 }}<span class="var-tag">timelineMouseMoveActive</span><div class="intro">{{ contentText.intro265 }}</div>
+                    <template #suffix>
+                      <n-switch :round="false" v-model:value="allConfig.common.timelineMouseMoveActive" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item>{{ contentText.intro243 }}<span class="var-tag">timelineIdleMinutes</span><div class="intro">{{ contentText.intro244 }}</div>
+                    <template #suffix>
+                      <n-input-number v-model:value="dataSetting.timelineIdleMinutes" :min="0.5" :max="60" :step="0.5" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item>{{ contentText.intro247 }}<span class="var-tag">timelineMergeWindowSec</span><div class="intro">{{ contentText.intro248 }}</div>
+                    <template #suffix>
+                      <n-input-number v-model:value="allConfig.common.timelineMergeWindowSec" :min="1" :max="60" :step="1" />
+                    </template>
+                  </n-list-item>
+                  <n-list-item>{{ contentText.intro266 }}<span class="var-tag">timelineMergeWindowStrict</span><div class="intro">{{ contentText.intro267 }}</div>
+                    <template #suffix>
+                      <n-switch :round="false" v-model:value="allConfig.common.timelineMergeWindowStrict" />
+                    </template>
+                  </n-list-item>
+                </div>
+              </div>
             </div>
-            <n-list-item>{{ contentText.intro184 }}<span class="var-tag">preAppNameEnable</span>
-              <template #suffix>
-                <n-switch v-model:value="allConfig.common.preAppNameEnable" :round="false" />
-              </template>
-            </n-list-item>
-            <n-list-item v-show="allConfig.common.preAppNameEnable">{{ contentText.intro148 }}<span class="var-tag">preAppNameList</span>
-              <n-dynamic-input v-model:value="preAppNameListRef" preset="pair" :key-placeholder="contentText.intro146"
-                :value-placeholder="contentText.intro185" />
-            </n-list-item>
             <n-list-item>{{ contentText.intro192 }}<span class="var-tag">recordHistoryMax</span>
               <template #suffix>
                 <n-input-number v-model:value="allConfig.common.recordHistoryMax" :min="0" :max="200" />
@@ -427,16 +452,6 @@
             <n-list-item>{{ contentText.intro169 }}<span class="var-tag">minuteKeepDays</span>
               <template #suffix>
                 <n-input-number v-model:value="dataSetting.minuteKeepDays" :min="1" :max="30" />
-              </template>
-            </n-list-item>
-            <n-list-item>{{ contentText.intro243 }}<span class="var-tag">timelineIdleMinutes</span><div class="intro">{{ contentText.intro244 }}</div>
-              <template #suffix>
-                <n-input-number v-model:value="dataSetting.timelineIdleMinutes" :min="0.5" :max="60" :step="0.5" />
-              </template>
-            </n-list-item>
-            <n-list-item>{{ contentText.intro247 }}<span class="var-tag">timelineMergeWindowSec</span><div class="intro">{{ contentText.intro248 }}</div>
-              <template #suffix>
-                <n-input-number v-model:value="dataSetting.timelineMergeWindowSec" :min="1" :max="60" :step="1" />
               </template>
             </n-list-item>
             <n-list-item>{{ contentText.intro163 }}<span class="var-tag">autoBackupDays</span><div class="intro">{{ contentText.intro164 }}</div>
@@ -1290,6 +1305,30 @@ export default defineComponent({
 </script>
 <style scoped>
 @import "@/res/setting.css";
+
+/* 同层级设置项分组：外层大缩进 + 内层子分组带边框 */
+.setting-group {
+  margin: 4px 0 4px 0;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid rgba(24, 160, 88, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.setting-subgroup {
+  padding: 2px 8px 2px 10px;
+  border-left: 1px dashed rgba(128, 128, 128, 0.35);
+  background: rgba(128, 128, 128, 0.05);
+  border-radius: 3px;
+}
+/* 暗色主题下边框/背景更明显 */
+:global(.dark) .setting-group {
+  border-left-color: rgba(24, 160, 88, 0.55);
+}
+:global(.dark) .setting-subgroup {
+  border-left-color: rgba(200, 200, 200, 0.4);
+  background: rgba(255, 255, 255, 0.04);
+}
 </style>
 <style>
 @import "@/../public/demo-screen.css";
