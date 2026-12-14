@@ -17,5 +17,7 @@ mod types;
 
 pub use macos::last_scroll_kind;
 pub use macos::listen;
+pub use macos::listen_with_location;
 pub use macos::MEDIA_BASE;
 pub use types::{Button, Event, EventType, Key};
+pub use core_graphics::event::CGEventTapLocation;

@@ -2,7 +2,7 @@
 use std::path::Path;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use log::info;
+use log::{info, warn};
 use crate::server::models::{HistoryRecord, UserKeymap, KeymapBrief, MinuteStatRecord, MinuteAppRecord};
 
 /// 进程级共享连接：同一个库只打开一次，避免每次调用 open/close 造成文件句柄抖动。
@@ -22,13 +22,16 @@ fn is_external_db(db_path: &str) -> bool {
 }
 
 /// 打开一个 SQLite 连接，设置公共 PRAGMA（journal_mode=DELETE 避免 WAL 临时文件、
-/// synchronous=NORMAL 降 fsync 频率、busy_timeout 防止 SQLite_BUSY 立即失败）。
+/// synchronous=NORMAL 降 fsync 频率、busy_timeout 防止 SQLite_BUSY 立即失败、
+/// auto_vacuum=INCREMENTAL DELETE 后标记空闲页，配合 compress_system_events 批量删
+/// 减少 DB 体积——INCREMENTAL 比 FULL 更适合高频批量删除场景）。
 fn open_db(db_path: &str) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "PRAGMA journal_mode=DELETE;
          PRAGMA synchronous=NORMAL;
-         PRAGMA busy_timeout=5000;",
+         PRAGMA busy_timeout=5000;
+         PRAGMA auto_vacuum=INCREMENTAL;",
     ).map_err(|e| e.to_string())?;
     Ok(conn)
 }
@@ -230,7 +233,23 @@ pub fn init_database<P: AsRef<Path>>(db_path: P) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     conn.execute("CREATE INDEX IF NOT EXISTS idx_system_event_evt ON system_event (evt)", [])
         .map_err(|e| e.to_string())?;
-    
+
+    // 已有数据库补建 auto_vacuum=INCREMENTAL：
+    // PRAGMA auto_vacuum 只对新建表生效；对老库需要先设 PRAGMA 再 VACUUM 一次
+    // 才能让 SQLite 在 schema 里加上 vacuum 页结构。INCREMENTAL(2) 比 FULL(1)
+    // 更适合我们的 compress_system_events 批量删除场景。
+    // 失败不阻塞启动（VACUUM 临时需双倍磁盘空间）。
+    match conn.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i32>(0)) {
+        Ok(val) if val != 2 => {
+            warn!("Database auto_vacuum={}, upgrading to INCREMENTAL with VACUUM...", val);
+            match conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;") {
+                Ok(_) => info!("auto_vacuum upgraded to INCREMENTAL"),
+                Err(e) => warn!("auto_vacuum VACUUM skipped (disk space?): {}", e),
+            }
+        }
+        _ => {} // 已是 INCREMENTAL(2) 或读取失败（新库默认 INCREMENTAL）→ 跳过
+    }
+
     info!("Database initialized successfully");
     Ok(())
 }

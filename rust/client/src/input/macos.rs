@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender};
 
-use super::rdev::{listen, Button, Event, EventType, Key};
+use super::rdev::{listen_with_location, Button, CGEventTapLocation, Event, EventType, Key};
 
 use crate::stats::Shared;
 use super::{add_modifier, in_skip, is_ctrl_vk, vk_name};
@@ -524,7 +524,13 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                     let mut prompted = false;
                     loop {
                         if is_accessibility_trusted() {
-                            match listen(on_event) {
+                            // 读配置选择 tap location：Session 捕获所有来源，HID 只捕获物理硬件
+                            let location = if tap_shared.cfg.read().unwrap().timeline_virtual_input {
+                                CGEventTapLocation::Session
+                            } else {
+                                CGEventTapLocation::HID
+                            };
+                            match listen_with_location(on_event, location) {
                                 Ok(()) => break,
                                 Err(e) => {
                                     eprintln!("input: rdev listen failed: {:?}", e);

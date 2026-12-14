@@ -148,11 +148,13 @@ fn reset_key_repeat(vk: u32) {
 }
 
 fn handle_key(shared: &Arc<Shared>, vk: u32, extended: bool, injected: bool) {
-    // 注入事件通常是本程序/远程工具合成的按键，需忽略以防重复计数；
-    // 但笔记本 Fn 媒体键由厂商驱动 SendInput 注入（实测 Lenovo 音量键
-    // flags=0x11 带 LLKHF_INJECTED），无自合成场景，故媒体键放行。
-    if injected && !is_media_vk(vk) {
-        return;
+    // 注入事件过滤：timelineVirtualInput=true 时放行所有来源（包括 ToDesk/远程桌面）。
+    // 默认 false 时只过滤非媒体键的注入事件（媒体键由厂商驱动 SendInput 注入，flags=0x11，必须放行）。
+    if injected {
+        let allow_virtual = shared.cfg.read().unwrap().timeline_virtual_input;
+        if !allow_virtual && !is_media_vk(vk) {
+            return;
+        }
     }
     let ctx = CTX.get().unwrap();
     let is_ctrl = is_ctrl_vk(vk);
@@ -181,7 +183,8 @@ fn handle_key(shared: &Arc<Shared>, vk: u32, extended: bool, injected: bool) {
 }
 
 fn handle_mouse(shared: &Arc<Shared>, msg: usize, data: u16, injected: bool) {
-    if injected {
+    // 鼠标注入事件过滤：timelineVirtualInput=true 时放行所有来源。
+    if injected && !shared.cfg.read().unwrap().timeline_virtual_input {
         return;
     }
     let name = match msg {

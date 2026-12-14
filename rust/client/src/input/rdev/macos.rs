@@ -256,7 +256,18 @@ unsafe fn convert(_type: CGEventType, cg_event: &CGEvent) -> Option<Event> {
     None
 }
 
+/// 启动事件监听（默认 HID location，向后兼容）。
 pub fn listen<T>(callback: T) -> Result<(), ListenError>
+where
+    T: FnMut(Event) + 'static,
+{
+    listen_with_location(callback, CGEventTapLocation::HID)
+}
+
+/// 启动事件监听，支持指定 tap location。
+/// - `CGEventTapLocation::HID` → 只捕获物理硬件输入（默认，最稳定）。
+/// - `CGEventTapLocation::Session` → 捕获所有来源（物理 + 软件注入 + 远程桌面）。
+pub fn listen_with_location<T>(callback: T, location: CGEventTapLocation) -> Result<(), ListenError>
 where
     T: FnMut(Event) + 'static,
 {
@@ -265,7 +276,7 @@ where
         *slot = Some(Box::new(callback));
         let _pool = NSAutoreleasePool::new(nil);
         let tap = CGEventTapCreate(
-            CGEventTapLocation::HID, // HID, Session, AnnotatedSession,
+            location,                      // ← 外部传入
             kCGHeadInsertEventTap,
             CGEventTapOption::ListenOnly,
             kCGEventMaskForAllEvents,

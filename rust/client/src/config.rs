@@ -259,6 +259,10 @@ pub struct Config {
     pub timeline_respect_prevent_sleep: bool,
     pub timeline_prevent_sleep_poll_sec: i32,
     pub timeline_mouse_move_active: bool,
+    /// 是否捕获虚拟/注入输入（ToDesk/TeamViewer 远程、SendInput 等）。
+    /// true  → macOS 用 Session location + Windows 放行 injected（捕获所有来源）。
+    /// false → macOS 用 HID location + Windows 过滤 injected（只捕获物理硬件，默认）。
+    pub timeline_virtual_input: bool,
     /// 是否忽略 mergeWindow 窗口内的其他应用快速切换（默认 true）。
     /// true: 窗口内只保留第一个 INSERT 的 path，后续 path 变化全部 SKIP。
     ///       适合日常使用，Alt+Tab 手抖/快速切 App 不会产生杂散记录。
@@ -505,6 +509,7 @@ impl Config {
             timeline_respect_prevent_sleep: Self::desc_read_bool(&user_ini, desc, "common", "timelineRespectPreventSleep", true),
             timeline_prevent_sleep_poll_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelinePreventSleepPollSec", 40).clamp(15, 90),
             timeline_mouse_move_active: Self::desc_read_bool(&user_ini, desc, "common", "timelineMouseMoveActive", true),
+            timeline_virtual_input: Self::desc_read_bool(&user_ini, desc, "common", "timelineVirtualInput", false),
             default_lang: Self::desc_read(&user_ini, desc, "common", "defaultLang", "zh-CN"),
             pre_app_name_enable,
             pre_app_name_list,
