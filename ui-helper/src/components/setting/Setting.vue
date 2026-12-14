@@ -52,6 +52,12 @@
                   { label: contentText.intro198, value: 2 /* 方案2，支持新手柄协议 win10以上，推荐*/ }]" />
               </template>
             </n-list-item>
+            <n-list-item>{{ contentText.intro268 }}<span class="var-tag">timelineVirtualInput</span>
+              <div class="intro">{{ contentText.intro268_1 }}</div>
+              <template #suffix>
+                <n-switch :round="false" v-model:value="allConfig.common.timelineVirtualInput" />
+              </template>
+            </n-list-item>
             <n-list-item>{{ contentText.intro55 }}<span class="var-tag">skipShow</span>
               <n-dynamic-tags v-model:value="skipShowRef" />
             </n-list-item>
