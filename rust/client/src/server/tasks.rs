@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, Local};
+use chrono::{DateTime, Duration as ChronoDuration, Local, TimeZone};
 use futures_util::FutureExt;
 use log::{info, warn};
 
@@ -623,8 +623,11 @@ fn backup_core(
 
     // 日期格式化
     let fmt_full = "%Y-%m-%d-%H-%M-%S";
+    let fmt_day = "%Y-%m-%d";
     let now = Local::now();
+    let today_str = now.format(fmt_day).to_string();
     let current_file = format!("skb_{}.zip", now.format(fmt_full)); // skb_YYYY-MM-DD-HH-mm-ss.zip
+    let four_hours = ChronoDuration::hours(4);
 
     let backup_dir = Path::new(&data_dir).join("backup");
     std::fs::create_dir_all(&backup_dir)
@@ -639,14 +642,10 @@ fn backup_core(
         "skb_{}.zip",
         (now - ChronoDuration::days(days)).format(fmt_full)
     );
-    // 3 分钟前的时间点，用于防重复备份
-    let min_backup = format!(
-        "skb_{}.zip",
-        (now - ChronoDuration::minutes(3)).format(fmt_full)
-    );
 
     // 2. 遍历 backup 目录
     let mut max_file = String::new();
+    let mut max_file_ts: Option<DateTime<Local>> = None;
     let entries = std::fs::read_dir(&backup_dir)
         .map_err(|e| format!("backup目录读取失败: {}", e))?;
 
@@ -676,12 +675,34 @@ fn backup_core(
 
         // 取最新备份文件（Node: file < currentFile 前提下取 max）
         if name.as_str() < current_file.as_str() && name.as_str() > max_file.as_str() {
+            // 同时解析时间戳用于 4h 判断
+            if let Some(ts_str) = name.get(4..23) {
+                if let Ok(ts) = Local.datetime_from_str(ts_str, fmt_full) {
+                    max_file_ts = Some(ts);
+                }
+            }
             max_file = name;
         }
     }
 
-    // 3. 只有 minBackUp > maxFile（即距上次备份超过 3 分钟）才生成新备份
-    if min_backup.as_str() > max_file.as_str() {
+    // 3. 判断是否需要生成新备份
+    //    - 没有历史备份 → 立即生成
+    //    - 最后备份不在今天 → 立即生成
+    //    - 最后备份在今天 且 now - last < 4h → 跳过
+    let need_backup = if max_file.is_empty() {
+        true
+    } else if let Some(last_ts) = max_file_ts {
+        let last_day = last_ts.format(fmt_day).to_string();
+        if last_day != today_str {
+            true // 跨天，不受 4h 限制
+        } else {
+            (now - last_ts) >= four_hours
+        }
+    } else {
+        true // 解析失败（不应出现），保守生成
+    };
+
+    if need_backup {
         let zip_path = backup_dir.join(&current_file);
         match zip_backup_files(&user_ini_path, &key_list_path, &db_path, &zip_path) {
             Ok(_) => info!("autoBackup: 成功生成 {:?}", zip_path),
@@ -689,7 +710,7 @@ fn backup_core(
         }
     } else {
         info!(
-            "autoBackup: 距上次备份 {} 小于 3 分钟，跳过",
+            "autoBackup: 距上次备份 {} 不足 4 小时，跳过",
             max_file
         );
     }

@@ -1488,25 +1488,34 @@ pub fn compute_timeline(
             .collect();
         active_points.sort();
 
-        // boot 启动后到第一个 input 之前 → IDLE
-        if let Some(&first_in) = active_points.first() {
-            if first_in > b_start {
+        // ── 预计算尾部延伸：last_in → boot_end 空隙短于 idle_threshold 时合并进最后一个 ACTIVE ──
+        let first_in = active_points.first().copied();
+        let last_in = active_points.last().copied();
+        let tail_gap = last_in.map(|l| b_end - l).unwrap_or(0);
+        let extend_tail = tail_gap > 0 && tail_gap < idle_threshold_ms;
+
+        // boot → first_in → 无条件生成 IDLE（刚启动后的空闲允许短于阈值，诚实展示）
+        if let Some(fi) = first_in {
+            if fi > b_start {
                 result.push(serde_json::json!({
                     "type": "idle",
                     "start": b_start,
-                    "end": first_in,
-                    "duration": first_in - b_start,
+                    "end": fi,
+                    "duration": fi - b_start,
                 }));
             }
         } else {
-            // 整个 run 段都没有 input → 全部 IDLE
-            result.push(serde_json::json!({
-                "type": "idle",
-                "start": b_start,
-                "end": b_end,
-                "duration": b_end - b_start,
-            }));
-            prev_end = Some(b_end);  // ← 关键：不能 continue！否则后面 run 段的中间 OFF 丢失
+            // 整个 run 段都没有 input → 全部 IDLE（需要 ≥ idle_threshold 才算）
+            let run_dur = b_end - b_start;
+            if run_dur >= idle_threshold_ms {
+                result.push(serde_json::json!({
+                    "type": "idle",
+                    "start": b_start,
+                    "end": b_end,
+                    "duration": run_dur,
+                }));
+            }
+            prev_end = Some(b_end);
             result.push(serde_json::json!({
                 "type": "shutdown",
                 "start": b_end - 1,
@@ -1539,7 +1548,7 @@ pub fn compute_timeline(
                             "duration": gl - gs,
                         }));
                     }
-                    // 组间空隙 → IDLE（追溯标记：系统事后才知道空闲了多久）
+                    // 组间空隙 → IDLE（天然 > idle_threshold，因为合并条件已排除 ≤ 的情况）
                     result.push(serde_json::json!({
                         "type": "idle",
                         "start": gl,
@@ -1557,15 +1566,17 @@ pub fn compute_timeline(
         // 关闭最后一个组
         if let (Some(gs), Some(gl)) = (group_start_ts, group_last_ts) {
             if gs < gl {
+                // 最后一个组且 extend_tail → end 延伸到 boot_end
+                let seg_end = if extend_tail { b_end } else { gl };
                 result.push(serde_json::json!({
                     "type": "active",
                     "start": gs,
-                    "end": gl,
-                    "duration": gl - gs,
+                    "end": seg_end,
+                    "duration": seg_end - gs,
                 }));
             }
-            // 最后一笔 input 到 boot_end → IDLE（追溯标记最典型的体现）
-            if gl < b_end {
+            // last_in → boot_end 长空隙 → IDLE（短的已通过 extend_tail 合并进 active）
+            if gl < b_end && !extend_tail {
                 result.push(serde_json::json!({
                     "type": "idle",
                     "start": gl,
