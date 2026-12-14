@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveDateTime, TimeZone};
+use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveDateTime};
 use futures_util::FutureExt;
 use log::{info, warn};
 
