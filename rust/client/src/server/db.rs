@@ -626,6 +626,25 @@ pub fn get_history_dates(db_path: &str) -> Result<Vec<String>, String> {
     Ok(dates)
 }
 
+/// 查询 system_event 表中所有有数据的 distinct date，按 ts 降序（新→旧）。
+/// 用于 compress_timeline_events 找"前一个有数据的日期"，而非自然日期减一。
+pub fn get_system_event_dates(db_path: &str) -> Result<Vec<String>, String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT date FROM system_event WHERE date IS NOT NULL AND date != '' \
+         ORDER BY date DESC"
+    ).map_err(|e| e.to_string())?;
+
+    let dates: Vec<String> = stmt.query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok(dates)
+}
+
 // ============== Statistics Operations (Node.js statData) ==============
 
 /// Matches Node.js statData(begin, end, newDbName):
@@ -1281,6 +1300,210 @@ pub fn repair_shutdowns(_db_path: &str) -> Result<i64, String> {
     Ok(0)
 }
 
+/// system_event 表中 input/prevent_sleep 记录的压缩结构体。
+#[derive(Debug, Clone)]
+struct InputEvent {
+    ts: i64,
+    date: String,
+    evt: String,
+    app_path: Option<String>,
+    note: Option<String>,
+}
+
+/// 压缩 system_event 表中指定日期的 input/prevent_sleep 密集记录。
+///
+/// 三步算法（保证与 compute_timeline 的全局合并组划分完全对齐）：
+///   Phase 1: 锁全局合并组边界 —— 全局拉平 input+prevent_sleep，相邻 gap <= idle_threshold 同组
+///   Phase 2: 锁 (app_path, evt) 连续子段边界 —— 每个合并组内部按 (app_path, evt) 连续变化切子段
+///   Phase 3: 子段内贪心跳过 —— 保留首尾 + 保证压缩后相邻 gap 仍 <= idle_threshold
+///
+/// 返回：(删除记录数, 更新记录数)
+pub fn compress_system_events(
+    db_path: &str,
+    date: &str,
+    idle_threshold_ms: i64,
+) -> Result<(i64, i64), String> {
+    let shared = shared_conn(db_path)?;
+    let mut conn = lock_conn(&shared);
+
+    // Phase 0: 查询所有 input / prevent_sleep，全局按 ts 升序
+    let all_events: Vec<InputEvent> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT ts, date, evt, app_path, note FROM system_event \
+                 WHERE date = ?1 AND evt IN ('input', 'prevent_sleep') ORDER BY ts ASC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let result: Vec<InputEvent> = stmt
+            .query_map(params![date], |row| {
+                Ok(InputEvent {
+                    ts: row.get(0)?,
+                    date: row.get(1)?,
+                    evt: row.get(2)?,
+                    app_path: row.get(3)?,
+                    note: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(|r| r.ok())
+            .collect();
+        result
+    };
+
+    if all_events.len() < 3 {
+        return Ok((0, 0)); // 少于 3 条无需压缩
+    }
+
+    // Phase 1: 锁全局合并组边界 —— 与 compute_timeline 规则完全对齐
+    // gap > idle 切分，但若 prev 含 [c_next] 且 curr 含 [c_prev]（压缩配对），强制同组不切分
+    let global_groups: Vec<&[InputEvent]> = {
+        let mut groups: Vec<(usize, usize)> = Vec::new(); // (start_idx, end_idx_exclusive)
+        let mut seg_start = 0usize;
+        for i in 1..all_events.len() {
+            let gap = all_events[i].ts - all_events[i - 1].ts;
+            let force_together = is_compress_pair(
+                all_events[i - 1].note.as_deref(),
+                all_events[i].note.as_deref(),
+            );
+            if gap > idle_threshold_ms && !force_together {
+                groups.push((seg_start, i));
+                seg_start = i;
+            }
+        }
+        groups.push((seg_start, all_events.len()));
+        groups
+            .into_iter()
+            .map(|(s, e)| &all_events[s..e])
+            .collect()
+    };
+
+    let mut to_delete: Vec<i64> = Vec::new();
+    let mut to_update: Vec<(i64, String)> = Vec::new();
+
+    // Phase 2 & 3: 对每个全局合并组内部做连续子段切分 + 贪心跳过
+    for group in &global_groups {
+        if group.len() < 3 {
+            continue;
+        }
+
+        // Phase 2: 按 (app_path, evt) 连续变化切子段
+        let mut sub_segments: Vec<(usize, usize)> = Vec::new(); // (start_idx_in_group, end_idx_in_group_exclusive)
+        let mut sub_start = 0usize;
+        for i in 1..group.len() {
+            if group[i].app_path != group[i - 1].app_path || group[i].evt != group[i - 1].evt {
+                sub_segments.push((sub_start, i));
+                sub_start = i;
+            }
+        }
+        sub_segments.push((sub_start, group.len()));
+
+        // Phase 3: 每个子段内贪心跳过
+        for (ss, se) in &sub_segments {
+            let sub = &group[*ss..*se];
+            if sub.len() < 3 {
+                continue;
+            }
+            greedy_compress_segment(sub, &mut to_delete, &mut to_update);
+        }
+    }
+
+    if to_delete.is_empty() && to_update.is_empty() {
+        return Ok((0, 0));
+    }
+
+    // 事务内执行 DELETE + UPDATE
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+    for ts in &to_delete {
+        tx.execute("DELETE FROM system_event WHERE ts = ?1", params![ts])
+            .map_err(|e| e.to_string())?;
+    }
+
+    for (ts, new_note) in &to_update {
+        tx.execute("UPDATE system_event SET note = ?1 WHERE ts = ?2", params![new_note, ts])
+            .map_err(|e| e.to_string())?;
+    }
+
+    tx.commit().map_err(|e| e.to_string())?;
+
+    let deleted = to_delete.len() as i64;
+    let updated = to_update.len() as i64;
+    info!(
+        "compress_system_events: date={}, deleted={} middle events, updated={} boundary events",
+        date, deleted, updated
+    );
+
+    Ok((deleted, updated))
+}
+
+/// 压缩单个 (app_path, evt) 连续子段。
+///
+/// 简化策略：只保留首尾两条，中间全删。
+/// 全局 ts 排序后配对必然相邻，所以 note 只需简单标记：
+///   首条: `[c_next]`（我有被压缩删除的后继）
+///   末条: `[c_prev]`（我有被压缩删除的前驱）
+/// 查询端 gap > idle 时，prev 含 c_next 且 curr 含 c_prev 即视为压缩配对，强制同组。
+fn greedy_compress_segment(
+    sub: &[InputEvent],
+    to_delete: &mut Vec<i64>,
+    to_update: &mut Vec<(i64, String)>,
+) {
+    let n = sub.len();
+    if n < 3 {
+        return;
+    }
+
+    let first_ts = sub[0].ts;
+    let last_ts = sub[n - 1].ts;
+
+    // 删除中间所有
+    for idx in 1..n - 1 {
+        to_delete.push(sub[idx].ts);
+    }
+
+    // 首条: 标记自己是压缩配对起点 [c_next]
+    to_update.push((first_ts, append_tag(sub[0].note.as_deref(), "[c_next]")));
+    // 末条: 标记自己是压缩配对终点 [c_prev]
+    to_update.push((last_ts, append_tag(sub[n - 1].note.as_deref(), "[c_prev]")));
+}
+
+/// 把简单标记追加到 note 字段（避免重复追加同类标记）。
+fn append_tag(existing: Option<&str>, tag: &str) -> String {
+    match existing {
+        Some(n) if !n.is_empty() => {
+            if n.contains("c_next") || n.contains("c_prev") {
+                n.to_string() // 已有压缩标记，不重复
+            } else {
+                format!("{} | {}", n, tag)
+            }
+        }
+        _ => tag.to_string(),
+    }
+}
+
+/// 检查 prev ↔ curr 是否构成压缩首尾配对。
+/// 因为 ts 全局排序后配对必然相邻，只需查 note 简单标记即可。
+fn is_compress_pair(prev_note: Option<&str>, curr_note: Option<&str>) -> bool {
+    let p_next = prev_note.map(|n| n.contains("[c_next]")).unwrap_or(false);
+    let c_prev = curr_note.map(|n| n.contains("[c_prev]")).unwrap_or(false);
+    p_next && c_prev
+}
+
+/// 从 dataSetting2 读取 timelineIdleMinutes 配置，返回毫秒值。
+/// 默认 180000ms（3分钟），最低 1000ms 防误配。
+pub fn get_idle_threshold_ms(db_path: &str) -> i64 {
+    get_data_setting(db_path)
+        .ok()
+        .and_then(|map| {
+            map.get("timelineIdleMinutes")
+                .and_then(|s| s.trim().parse::<f64>().ok())
+        })
+        .map(|min| (min * 60_000.0) as i64)
+        .unwrap_or(180_000) // 默认 3 分钟
+        .max(1000)
+}
+
 /// 计算一天的状态块列表（timeline）。
 /// idle_threshold_ms：多少毫秒无输入算 idle（默认 3 分钟 = 180000）。
 /// now_ts：当前毫秒时间戳。None 时用 day_end（历史日期模式）；
@@ -1321,9 +1544,14 @@ pub fn compute_timeline(
         .filter(|e| e["evt"] == "shutdown")
         .filter_map(|e| e["ts"].as_i64())
         .collect();
-    let mut inputs: Vec<i64> = events.iter()
+    // inputs 带 note 携带压缩配对标记（c_next / c_prev），供 gap 超 idle 时强制同组
+    let mut inputs: Vec<(i64, Option<String>)> = events.iter()
         .filter(|e| e["evt"] == "input" || e["evt"] == "prevent_sleep")
-        .filter_map(|e| e["ts"].as_i64())
+        .filter_map(|e| {
+            let ts = e["ts"].as_i64()?;
+            let note = e["note"].as_str().map(|s| s.to_string());
+            Some((ts, note))
+        })
         .collect();
     let mut idle_starts: Vec<i64> = events.iter()
         .filter(|e| e["evt"] == "idle_start")
@@ -1332,7 +1560,7 @@ pub fn compute_timeline(
 
     boots.sort();
     shutdowns.sort();
-    inputs.sort();
+    inputs.sort_by_key(|(ts, _)| *ts);
     idle_starts.sort();
 
     // ============================================================
@@ -1481,16 +1709,17 @@ pub fn compute_timeline(
         // ACTIVE 段的起点 = 合并组内第一笔 input 的时间
         // ACTIVE 段的终点 = 合并组内最后一笔 input 的时间（**不向外延伸**）
         // 相邻 input 间隔 <= idle_threshold_ms 视为同一合并组（说明你一直在操作）
+        // 若 gap > idle 但构成压缩首尾配对（c_next / c_prev），也强制同组
         // 从 boot 到 first_in、last_in 到 boot_end、以及组间空隙，全部归为 IDLE
-        let mut active_points: Vec<i64> = inputs.iter()
-            .filter(|&&ts| ts >= b_start && ts <= b_end)
-            .copied()
+        let mut active_points: Vec<(i64, Option<String>)> = inputs.iter()
+            .filter(|(ts, _)| *ts >= b_start && *ts <= b_end)
+            .cloned()
             .collect();
-        active_points.sort();
+        active_points.sort_by_key(|(ts, _)| *ts);
 
         // ── 预计算尾部延伸：last_in → boot_end 空隙短于 idle_threshold 时合并进最后一个 ACTIVE ──
-        let first_in = active_points.first().copied();
-        let last_in = active_points.last().copied();
+        let first_in = active_points.first().map(|(ts, _)| *ts);
+        let last_in = active_points.last().map(|(ts, _)| *ts);
         let tail_gap = last_in.map(|l| b_end - l).unwrap_or(0);
         let extend_tail = tail_gap > 0 && tail_gap < idle_threshold_ms;
 
@@ -1528,39 +1757,52 @@ pub fn compute_timeline(
         // 扫描 input 点，合并相邻组并输出 ACTIVE + 组间 IDLE
         let mut group_start_ts: Option<i64> = None;
         let mut group_last_ts: Option<i64> = None;
+        let mut prev_ts_opt: Option<i64> = None;
+        let mut prev_note_opt: Option<String> = None;
 
-        for &ts in &active_points {
-            match (group_start_ts, group_last_ts) {
-                (None, None) => {
-                    group_start_ts = Some(ts);
-                    group_last_ts = Some(ts);
+        for (ts, note) in &active_points {
+            let matched = match (group_start_ts, group_last_ts, prev_ts_opt) {
+                (None, None, _) => {
+                    group_start_ts = Some(*ts);
+                    group_last_ts = Some(*ts);
+                    true
                 }
-                (Some(_), Some(last)) if ts - last <= idle_threshold_ms => {
-                    group_last_ts = Some(ts);
-                }
-                (Some(gs), Some(gl)) => {
-                    // 关闭上一个组
-                    if gs < gl {
+                (Some(_), Some(last), Some(_prev_ts)) => {
+                    let gap = *ts - last;
+                    if gap <= idle_threshold_ms
+                        || is_compress_pair(prev_note_opt.as_deref(), note.as_deref())
+                    {
+                        group_last_ts = Some(*ts);
+                        true
+                    } else {
+                        // 关闭上一个组
+                        if last > group_start_ts.unwrap() {
+                            result.push(serde_json::json!({
+                                "type": "active",
+                                "start": group_start_ts.unwrap(),
+                                "end": last,
+                                "duration": last - group_start_ts.unwrap(),
+                            }));
+                        }
+                        // 组间空隙 → IDLE（gap > idle 且非压缩配对）
                         result.push(serde_json::json!({
-                            "type": "active",
-                            "start": gs,
-                            "end": gl,
-                            "duration": gl - gs,
+                            "type": "idle",
+                            "start": last,
+                            "end": *ts,
+                            "duration": *ts - last,
                         }));
+                        // 开启新组
+                        group_start_ts = Some(*ts);
+                        group_last_ts = Some(*ts);
+                        false
                     }
-                    // 组间空隙 → IDLE（天然 > idle_threshold，因为合并条件已排除 ≤ 的情况）
-                    result.push(serde_json::json!({
-                        "type": "idle",
-                        "start": gl,
-                        "end": ts,
-                        "duration": ts - gl,
-                    }));
-                    // 开启新组
-                    group_start_ts = Some(ts);
-                    group_last_ts = Some(ts);
                 }
                 _ => unreachable!(),
-            }
+            };
+            let _ = matched;
+            // 更新 prev，供下次 is_compress_pair 判断用
+            prev_ts_opt = Some(*ts);
+            prev_note_opt = note.clone();
         }
 
         // 关闭最后一个组
@@ -1630,7 +1872,8 @@ pub fn compute_app_segments(
 ) -> Result<Vec<serde_json::Value>, String> {
     // input + prevent_sleep 都算活跃事件（prevent_sleep 表示系统有应用阻止休眠，等同活跃）
     let events = query_system_events(db_path, date, None)?;
-    let mut pts: Vec<(i64, String)> = events.iter()
+    // pts 携带 note，供 gap 超 idle 时判断压缩首尾配对
+    let mut pts: Vec<(i64, String, Option<String>)> = events.iter()
         .filter(|e| e["evt"] == "input" || e["evt"] == "prevent_sleep")
         .filter_map(|e| {
             let ts = e["ts"].as_i64()?;
@@ -1638,31 +1881,43 @@ pub fn compute_app_segments(
             if path.is_empty() {
                 return None;
             }
-            Some((ts, path))
+            let note = e["note"].as_str().map(|s| s.to_string());
+            Some((ts, path, note))
         })
         .collect();
-    pts.sort_by_key(|(ts, _)| *ts);
+    pts.sort_by_key(|(ts, _, _)| *ts);
 
     let mut raw_apps: Vec<(i64, i64, String)> = Vec::new();
     if !pts.is_empty() {
         let mut i = 0;
         while i < pts.len() {
-            let (start_ts, cur_app) = &pts[i];
+            let (start_ts, cur_app, _) = &pts[i];
             let mut j = i + 1;
             let mut end_ts = *start_ts + idle_threshold_ms;
             while j < pts.len() {
-                let (next_ts, next_app) = &pts[j];
-                if *next_ts > end_ts {
-                    break;
-                }
+                let (next_ts, next_app, next_note) = &pts[j];
                 if next_app != cur_app {
-                    break;
+                    break; // app 切换 → 截断
                 }
-                end_ts = *next_ts + idle_threshold_ms;
-                j += 1;
+                // 正常扩展条件：next_ts <= end_ts
+                // 或者 gap 超了但构成压缩首尾配对（同 app 且 c_next/c_prev 配对）
+                if *next_ts <= end_ts {
+                    end_ts = *next_ts + idle_threshold_ms;
+                    j += 1;
+                    continue;
+                }
+                // gap 超 idle，尝试检查压缩配对（必须是 pts[j-1] ↔ pts[j] 这对）
+                let prev_note = pts[j - 1].2.as_deref();
+                if is_compress_pair(prev_note, next_note.as_deref()) {
+                    // 强制扩展：跳过 gap，直接把 end_ts 推到 next_ts + idle
+                    end_ts = *next_ts + idle_threshold_ms;
+                    j += 1;
+                    continue;
+                }
+                break; // 真·gap 超 idle → 截断
             }
             let final_end = if j < pts.len() {
-                let (next_ts, next_app) = &pts[j];
+                let (next_ts, next_app, _) = &pts[j];
                 if next_app != cur_app {
                     *next_ts
                 } else {

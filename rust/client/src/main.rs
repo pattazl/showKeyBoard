@@ -124,6 +124,8 @@ fn main() {
             if c.server_port != port {
                 c.server_port = port;
             }
+            // 启动时压缩前一天和当天的 input/prevent_sleep 密集记录，减少数据库体积
+            server::compress_timeline_events();
             // 服务端已就绪：写本次 boot（内部会自动 repair 上一次异常退出缺失的 shutdown）
             server::write_boot_event(Some(merge_window_sec));
         }

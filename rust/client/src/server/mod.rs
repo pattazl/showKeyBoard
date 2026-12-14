@@ -444,6 +444,49 @@ pub fn repair_shutdowns() {
     }
 }
 
+/// 进程内：启动时压缩当天和前一天的 system_event 中 input/prevent_sleep 密集记录。
+/// 减少数据库体积，同时保证 compute_timeline / compute_app_segments 的计算结果不变。
+pub fn compress_timeline_events() {
+    let Some(db) = db_path() else { return };
+    let idle_ms = db::get_idle_threshold_ms(&db);
+
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+
+    // 从 DB 中取当前 date 及其前一个 date（按 ts 排序），而非自然日期减一。
+    // 例如当前 2026-12-14，DB 中有 [2026-12-14, 2026-12-10]，则 prev_date=2026-12-10。
+    let mut dates_to_compress: Vec<String> = Vec::new();
+    if let Ok(dates) = db::get_system_event_dates(&db) {
+        if let Some(pos) = dates.iter().position(|d| d == &today) {
+            // 先压 prev_date（远离 boot 的一侧），再压 today（刚写入 boot 的一侧）
+            if pos + 1 < dates.len() {
+                dates_to_compress.push(dates[pos + 1].clone());
+            }
+            dates_to_compress.push(today.clone());
+        } else {
+            // today 还没数据，只压 DB 中最新的那个 date
+            if let Some(latest) = dates.first() {
+                dates_to_compress.push(latest.clone());
+            }
+        }
+    }
+    // 如果 DB 查询失败，保底压 today（自然日期兜底）
+    if dates_to_compress.is_empty() {
+        dates_to_compress.push(today);
+    }
+
+    for date in &dates_to_compress {
+        match db::compress_system_events(&db, date, idle_ms) {
+            Ok((deleted, updated)) if deleted > 0 => {
+                info!(
+                    "compress_timeline_events: date={}, deleted={} middle events, updated={} boundary",
+                    date, deleted, updated
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 /// 进程内：客户端退出前写 shutdown event
 pub fn write_shutdown_event(note: Option<&str>) {
     let Some(db) = db_path() else { return };
