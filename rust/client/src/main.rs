@@ -54,6 +54,14 @@ fn main() {
         return;
     }
 
+    // 主线程同样禁用 IME：本进程所有窗口（owner/浮窗/托盘）都不接受文本输入，
+    // 避免 Windows 在创建窗口时初始化 IME 上下文并注入默认输入法（如 QQ 拼音），
+    // 一次性累积大量 Section/Mutant/Key/ETW 内核对象（handle 数翻倍的根因）。
+    #[cfg(windows)]
+    unsafe {
+        let _ = windows_sys::Win32::UI::Input::Ime::ImmDisableIME(0);
+    }
+
     // 一个永不显示的 owner 窗口：托盘气泡提示（needTraytip）需要 hwnd 作为回调接收方
     #[cfg(windows)]
     let owner_hwnd = winutil::owner_hwnd() as isize;

@@ -509,6 +509,10 @@ unsafe extern "system" fn loop_wndproc(
 /// 在当前线程跑 Windows 消息循环，每 20ms 调用一次 tick。
 pub fn run_loop(tick: Box<dyn FnMut()>) {
     unsafe {
+        // 线程级禁用 IME：本线程只跑消息循环 + 定时器，从不接受文本输入。
+        // 必须在创建任何窗口之前调用，否则 Windows 会在窗口创建时初始化 IME
+        // 上下文（加载 msctf.dll 并注入当前默认输入法如 QQ 拼音，累积大量内核对象）。
+        let _ = ImmDisableIME(0); // 0 = 当前线程
         let hinst = GetModuleHandleW(std::ptr::null());
         // 类名/窗口名必须活过注册与创建调用，不能用临时 Vec 的指针
         let class_name = wide(LOOP_CLASS);

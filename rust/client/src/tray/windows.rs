@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder};
+use windows_sys::Win32::UI::Input::Ime::ImmDisableIME;
 
 use crate::i18n;
 use crate::stats::Shared;
@@ -224,6 +225,11 @@ pub fn start(shared: Arc<Shared>, owner: isize) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("tray".into())
         .spawn(move || unsafe {
+            // 线程级禁用 IME：托盘线程只创建工具窗口和菜单，从不接受文本输入。
+            // 必须在创建任何窗口（tray_icon 内部会建隐藏窗口）之前调用，否则
+            // Windows 会初始化 IME 上下文并注入默认输入法（如 QQ 拼音），
+            // 一次性累积大量 Section/Mutant/Key handle。
+            let _ = ImmDisableIME(0); // 0 = 当前线程
             let (lang, need_show, hotkey, only_web) = {
                 let c = shared.cfg.read().unwrap();
                 (
