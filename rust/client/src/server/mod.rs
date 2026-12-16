@@ -444,6 +444,26 @@ pub fn repair_shutdowns() {
     }
 }
 
+/// 进程内：按「时间轴日志保留天数」清理 system_event 中过期的历史数据。
+/// days <= 0 表示永久保存（不清理）。days=1 时删除 date < 今天-1 的记录，
+/// 即只保留今天和昨天（「保留到昨天」）。应在 compress_timeline_events 之前调用。
+pub fn cleanup_timeline_retention(days: i32) {
+    if days <= 0 {
+        return;
+    }
+    let Some(db) = db_path() else { return };
+    let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(days as i64))
+        .format("%Y-%m-%d")
+        .to_string();
+    match db::delete_system_events_before_date(&db, &cutoff) {
+        Ok(n) if n > 0 => info!(
+            "cleanup_timeline_retention: days={}, cutoff={}, deleted={} rows",
+            days, cutoff, n
+        ),
+        _ => {}
+    }
+}
+
 /// 进程内：启动时压缩当天和前一天的 system_event 中 input/prevent_sleep 密集记录。
 /// 减少数据库体积，同时保证 compute_timeline / compute_app_segments 的计算结果不变。
 pub fn compress_timeline_events() {

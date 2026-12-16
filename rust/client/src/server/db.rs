@@ -1267,6 +1267,21 @@ pub fn delete_system_events_by_date(
     Ok(conn.changes() as i64)
 }
 
+/// 删除 system_event 表中 date 早于 cutoff_date（YYYY-MM-DD）的全部记录，返回删除条数。
+/// 用于「时间轴日志保留天数」清理：cutoff 由服务端按「今天 - N 天」计算。
+pub fn delete_system_events_before_date(
+    db_path: &str,
+    cutoff_date: &str,
+) -> Result<i64, String> {
+    let shared = shared_conn(db_path)?;
+    let conn = lock_conn(&shared);
+    conn.execute(
+        "DELETE FROM system_event WHERE date < ?1",
+        params![cutoff_date],
+    ).map_err(|e| e.to_string())?;
+    Ok(conn.changes() as i64)
+}
+
 /// 写 boot 前检查：取 DB 最后一条事件，只要不是 shutdown 就补一条 auto-repaired shutdown。
 /// shutdown_ts 取 last_ts + merge_window_ms（input 合并窗口，默认 5s）。
 pub fn repair_tail_shutdown(db_path: &str, new_boot_ts: i64, merge_window_ms: i64) -> Result<i64, String> {

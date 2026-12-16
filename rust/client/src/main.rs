@@ -70,6 +70,7 @@ fn main() {
 
     let cfg = config::Config::load();
     let merge_window_sec = cfg.timeline_merge_window_sec;
+    let retention_days = cfg.timeline_retention_days;
     // macOS：GUI 应用无控制台输出，与 Windows 子系统对齐
     #[cfg(target_os = "macos")]
     winutil::silence_stdio();
@@ -132,6 +133,8 @@ fn main() {
             if c.server_port != port {
                 c.server_port = port;
             }
+            // 按「时间轴日志保留天数」清理过期数据（在压缩之前执行，减少后续压缩的数据量）
+            server::cleanup_timeline_retention(retention_days);
             // 启动时压缩前一天和当天的 input/prevent_sleep 密集记录，减少数据库体积
             server::compress_timeline_events();
             // 服务端已就绪：写本次 boot（内部会自动 repair 上一次异常退出缺失的 shutdown）

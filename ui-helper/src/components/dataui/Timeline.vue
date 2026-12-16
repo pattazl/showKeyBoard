@@ -9,9 +9,12 @@
           :default-value="defaultDate" :hide-absolute-panel="false" />
         <n-button size="small" @click="shiftDate(1)">▶</n-button>
         <n-button size="small" @click="shiftDate(0)">{{ txt.today }}</n-button>
+        <span style="margin-left: 20px;">{{ contentText.intro209 }}</span>
+        <n-select v-model:value="selectedDb" :options="dbsOption" size="small" style="width: 200px;"
+          :render-option="renderDbOption" @update:value="onDbChange" />
         <span style="margin-left: 20px;">{{ txt.idleLabel }}</span>
         <n-input-number v-model:value="idleMinutes" size="small" :min="0.5" :max="60" :step="0.5"
-          @update:value="refresh" />
+          @update:value="refresh" style="width: 90px;" />
         <span>{{ txt.idleUnit }}</span>
         <span style="margin-left: 20px;" :title="isToday ? txt.todayForbid : ''">
           <n-button size="small" type="error" :disabled="isToday" @click="deleteData">
@@ -100,19 +103,20 @@
 
 <script lang="ts">
 import { defineComponent, ref, onMounted, onUnmounted, computed, watch, nextTick, h } from 'vue';
-import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, useMessage, useDialog } from 'naive-ui';
+import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect, NTooltip, useMessage, useDialog } from 'naive-ui';
 import * as echarts from 'echarts';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import 'dayjs/locale/en';
-import { ajax, appPath2Name } from '@/common.ts';
+import { ajax, appPath2Name, getDbs, setDbSel, setLangContent } from '@/common.ts';
 import { useAustinStore } from '@/App.vue';
+import content from '@/content.js';
 
 // 中英文文案
 const i18n = {
   'zh-CN': {
     today: '今日',
-    idleLabel: '空闲阈值：',
+    idleLabel: '空闲阈值',
     idleUnit: '分钟',
     runTag: '运行',
     activeTag: '活跃',
@@ -150,7 +154,7 @@ const i18n = {
   },
   'en-US': {
     today: 'Today',
-    idleLabel: 'idle threshold: ',
+    idleLabel: 'idle threshold ',
     idleUnit: 'min',
     runTag: 'Run',
     activeTag: 'Active',
@@ -197,7 +201,7 @@ const appColorPalette = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', 
 
 export default defineComponent({
   name: 'Timeline',
-  components: { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable },
+  components: { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect },
   setup() {
     const store = useAustinStore();
     const message = useMessage();
@@ -206,6 +210,8 @@ export default defineComponent({
     watch(() => store.lang, (l) => { dayjs.locale(dayjsToLang(l || 'zh-CN')); });
     const lang = computed(() => store.lang || 'zh-CN');
     const txt = computed(() => i18n[lang.value as keyof typeof i18n] || i18n['zh-CN']);
+    // 复用 content.js 的多语言文本（数据源相关 intro209/intro210，避免本地 i18n 重复定义）
+    const contentText = computed(() => { setLangContent(content[lang.value]); return content[lang.value]; });
 
     const chartRef = ref<HTMLElement | null>(null);
     let chart: echarts.ECharts | null = null;
@@ -217,6 +223,12 @@ export default defineComponent({
     const appSegments = ref<any[]>([]);
     const selectedActiveIdx = ref<number>(-1);
     const expandedNames = ref<string[]>(['merged-summary']);
+    // 数据源（单选，默认本地 ''；其余为 dbs/ 下的备份库名，不做多源合并）
+    const selectedDb = ref<string>('');
+    const dbsOption = ref<any[]>([]);
+    // 下拉选项 hover 显示完整名称（名字超长时截断，悬停查看全称，与其他模块一致）
+    const renderDbOption = ({ node, option }: any) =>
+      h(NTooltip, { trigger: 'hover', showDelay: 300 }, { trigger: () => node, default: () => option.label });
 
     // === 计算属性 ===
     const defaultDate = computed(() => Date.now());
@@ -534,8 +546,8 @@ export default defineComponent({
       const idleMs = Math.round(idleMinutes.value * 60_000);
       try {
         const [tl, apps] = await Promise.all([
-          ajax('timeline', { date, idleThresholdMs: idleMs }),
-          ajax('appSegments', { date, idleThresholdMs: idleMs }),
+          ajax('timeline', { date, idleThresholdMs: idleMs, db: selectedDb.value }),
+          ajax('appSegments', { date, idleThresholdMs: idleMs, db: selectedDb.value }),
         ]);
         timeline.value = Array.isArray(tl) ? tl : [];
         appSegments.value = Array.isArray(apps) ? apps : [];
@@ -549,6 +561,11 @@ export default defineComponent({
       } finally { refreshing = false; }
     }
 
+    function onDbChange(v: string) {
+      setDbSel(v);
+      refresh();
+    }
+
     function deleteData() {
       if (isToday.value) { message.warning(txt.value.todayForbid); return; }
       const t = txt.value;
@@ -560,7 +577,7 @@ export default defineComponent({
         maskClosable: false,
         onPositiveClick: async () => {
           try {
-            const r = await ajax('deleteTimeline', { date: dateStr.value });
+            const r = await ajax('deleteTimeline', { date: dateStr.value, db: selectedDb.value });
             if (r && r.ok) { message.success(t.delSuccess.replace('{n}', String(r.deleted ?? 0))); await refresh(); }
             else message.error(t.delFail.replace('{msg}', (r && r.msg) || 'unknown'));
           } catch (e: any) { message.error(t.delFail.replace('{msg}', e?.message || 'error')); }
@@ -664,6 +681,14 @@ export default defineComponent({
 
     onMounted(() => {
       refresh();
+      // 异步加载可选数据源（默认本地 ''），单选，不做多源合并
+      (async () => {
+        try {
+          const dbs: any[] = [{ label: contentText.value.intro210, value: '' }];
+          await getDbs(dbs);
+          dbsOption.value = dbs;
+        } catch { }
+      })();
       nextTick(() => {
         resizeObserver = new ResizeObserver(() => chart?.resize());
         if (chartRef.value) resizeObserver.observe(chartRef.value);
@@ -690,13 +715,15 @@ export default defineComponent({
       shiftDate, refresh, deleteData, formatTime, formatDuration,
       getSegmentApps, appColumns, expandedNames, chartTotalHeight,
       allActiveApps,
-      txt,
+      selectedDb, dbsOption, onDbChange, renderDbOption,
+      txt, contentText,
     };
   },
 });
 </script>
 
 <style scoped>
+@import "@/res/common.css";
 .mydark { color: #e6e6e6; }
 .mylight { color: #333; }
 </style>

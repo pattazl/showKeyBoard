@@ -269,6 +269,9 @@ pub struct Config {
     /// false: path 变化会触发 INSERT（有 300ms 抖动抑制）。
     ///       适合精确追踪每个 App 切换的场景。
     pub timeline_merge_window_strict: bool,
+    /// 时间日志（system_event）保留天数：0 = 永久保存；N>0 = 启动时删除 date < (今天 - N 天) 的记录。
+    /// 例如 1 表示只保留今天和昨天（删除前天及更早）。仅影响活动时间轴原始数据，不影响按键统计。
+    pub timeline_retention_days: i32,
     pub default_lang: String,
     pub pre_app_name_enable: bool,
     pub pre_app_name_list: Vec<PreAppRule>, // 替换规则（含预编译正则）
@@ -505,6 +508,7 @@ impl Config {
             stat_proc_info: Self::desc_read_bool(&user_ini, desc, "common", "statProcInfo", true),
             timeline_merge_window_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelineMergeWindowSec", 10).clamp(1, 60),
             timeline_merge_window_strict: Self::desc_read_bool(&user_ini, desc, "common", "timelineMergeWindowStrict", true),
+            timeline_retention_days: Self::desc_read_i32(&user_ini, desc, "common", "timelineRetentionDays", 0).max(0),
             timeline_record_enabled: Self::desc_read_bool(&user_ini, desc, "common", "timelineRecordEnabled", true),
             timeline_respect_prevent_sleep: Self::desc_read_bool(&user_ini, desc, "common", "timelineRespectPreventSleep", true),
             timeline_prevent_sleep_poll_sec: Self::desc_read_i32(&user_ini, desc, "common", "timelinePreventSleepPollSec", 40).clamp(15, 90),

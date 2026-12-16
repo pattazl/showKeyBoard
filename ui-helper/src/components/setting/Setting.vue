@@ -217,6 +217,11 @@
                       <n-switch :round="false" v-model:value="allConfig.common.timelineMergeWindowStrict" />
                     </template>
                   </n-list-item>
+                  <n-list-item>{{ contentText.intro269 }}<span class="var-tag">timelineRetentionDays</span><div class="intro">{{ contentText.intro269_1 }}</div>
+                    <template #suffix>
+                      <n-input-number v-model:value="allConfig.common.timelineRetentionDays" :min="0" :max="3650" :step="1" />
+                    </template>
+                  </n-list-item>
                 </div>
               </div>
             </div>

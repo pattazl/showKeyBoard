@@ -1217,9 +1217,22 @@ pub async fn timeline(
         .and_then(|b| b.get("date"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    // 数据源（空/缺省 = 本地主库；否则为 dbs/ 下的备份库名）
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
-    let db_path = get_db_path(&state).await;
     if date.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
         return Json(serde_json::json!([]));
     }
 
@@ -1248,9 +1261,21 @@ pub async fn app_segments(
         .and_then(|b| b.get("date"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
-    let db_path = get_db_path(&state).await;
     if date.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
         return Json(serde_json::json!([]));
     }
 
@@ -1304,10 +1329,22 @@ pub async fn delete_timeline(
         .and_then(|b| b.get("date"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
-    let db_path = get_db_path(&state).await;
     if date.is_empty() {
         return Json(serde_json::json!({"ok": false, "msg": "empty date"}));
+    }
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
+        return Json(serde_json::json!({"ok": false, "msg": "db not found"}));
     }
 
     // 不允许删除今天的数据
