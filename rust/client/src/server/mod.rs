@@ -640,13 +640,17 @@ pub fn resolve_app_path(cfg: &crate::config::Config) -> Option<String> {
 
 /// 检测到系统有应用阻止休眠时写 prevent_sleep event。
 /// app_path: 当前前台进程完整路径（和 input 事件同口径），timeline 展示层按它聚合活跃 app。
+/// 与 input 一致：取不到 app_path（None / 空串 / 平台占位值）时不落库。
 pub fn write_prevent_sleep_event(app_path: Option<&str>) {
+    let Some(app_path) = app_path.filter(|p| !crate::winutil::app_path_unresolved(p)) else {
+        return;
+    };
     let Some(db) = db_path() else { return };
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let _ = db::write_system_event(&db, ts, "prevent_sleep", app_path, None, None);
+    let _ = db::write_system_event(&db, ts, "prevent_sleep", Some(app_path), None, None);
 }
 
 // ============== 路径 / 迁移辅助（原 server main.rs） ==============

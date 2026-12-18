@@ -114,9 +114,15 @@ fn main() {
                 }
                 // 先解析前台应用路径（含锁屏检测、preAppName 转换），与 input 事件逻辑完全一致。
                 // 必须在 system_preventing_sleep() 之前调用，避免 powercfg 子进程影响前台窗口。
-                let app_path = server::resolve_app_path(&cfg_snapshot);
+                // 取不到路径（锁屏 / statProcInfo 关闭 / 占位值）时不会落库，直接跳过本次检测，
+                // 省掉 powercfg / pmset 子进程调用。
+                let Some(app_path) = server::resolve_app_path(&cfg_snapshot)
+                    .filter(|p| !crate::winutil::app_path_unresolved(p))
+                else {
+                    continue;
+                };
                 if crate::winutil::system_preventing_sleep() {
-                    server::write_prevent_sleep_event(app_path.as_deref());
+                    server::write_prevent_sleep_event(Some(&app_path));
                 }
             }
         }
