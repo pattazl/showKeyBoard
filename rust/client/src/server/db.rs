@@ -1540,12 +1540,15 @@ pub fn get_idle_threshold_ms(db_path: &str) -> i64 {
 
 /// 计算一天的状态块列表（timeline）。
 /// idle_threshold_ms：多少毫秒无输入算 idle（默认 3 分钟 = 180000）。
+/// merge_window_ms：活跃段的最小持续时长（timelineMergeWindowSec，默认 10 秒），
+///   组内单笔孤立 input（前后间隔都超 idle 阈值）也按该时长展示为活跃段。
 /// now_ts：当前毫秒时间戳。None 时用 day_end（历史日期模式）；
 ///   有值时用于当天截断：run 段不会延伸到 now_ts 之后；shutdown 丢失时用 now_ts 替代。
 pub fn compute_timeline(
     db_path: &str,
     date: &str,
     idle_threshold_ms: i64,
+    merge_window_ms: i64,
     now_ts: Option<i64>,
 ) -> Result<Vec<serde_json::Value>, String> {
     use chrono::{TimeZone, Duration};
@@ -1809,22 +1812,27 @@ pub fn compute_timeline(
                         group_last_ts = Some(*ts);
                         true
                     } else {
-                        // 关闭上一个组
-                        if last > group_start_ts.unwrap() {
+                        // 关闭上一个组：活跃段至少持续 merge_window_ms，
+                        // 这样孤立单笔 input 也能展示为一段可见的活跃
+                        let gs = group_start_ts.unwrap();
+                        let seg_end = last.max(gs + merge_window_ms).min(*ts);
+                        if seg_end > gs {
                             result.push(serde_json::json!({
                                 "type": "active",
-                                "start": group_start_ts.unwrap(),
-                                "end": last,
-                                "duration": last - group_start_ts.unwrap(),
+                                "start": gs,
+                                "end": seg_end,
+                                "duration": seg_end - gs,
                             }));
                         }
                         // 组间空隙 → IDLE（gap > idle 且非压缩配对）
-                        result.push(serde_json::json!({
-                            "type": "idle",
-                            "start": last,
-                            "end": *ts,
-                            "duration": *ts - last,
-                        }));
+                        if *ts > seg_end {
+                            result.push(serde_json::json!({
+                                "type": "idle",
+                                "start": seg_end,
+                                "end": *ts,
+                                "duration": *ts - seg_end,
+                            }));
+                        }
                         // 开启新组
                         group_start_ts = Some(*ts);
                         group_last_ts = Some(*ts);
@@ -1839,11 +1847,12 @@ pub fn compute_timeline(
             prev_note_opt = note.clone();
         }
 
-        // 关闭最后一个组
+        // 关闭最后一个组（同样保证活跃段至少持续 merge_window_ms）
         if let (Some(gs), Some(gl)) = (group_start_ts, group_last_ts) {
-            if gs < gl {
-                // 最后一个组且 extend_tail → end 延伸到 boot_end
-                let seg_end = if extend_tail { b_end } else { gl };
+            let min_end = gl.max(gs + merge_window_ms);
+            // 尾部空隙短于 idle 阈值（extend_tail）→ 直接并入活跃段
+            let seg_end = if extend_tail { b_end } else { min_end.min(b_end) };
+            if seg_end > gs {
                 result.push(serde_json::json!({
                     "type": "active",
                     "start": gs,
@@ -1851,13 +1860,13 @@ pub fn compute_timeline(
                     "duration": seg_end - gs,
                 }));
             }
-            // last_in → boot_end 长空隙 → IDLE（短的已通过 extend_tail 合并进 active）
-            if gl < b_end && !extend_tail {
+            // 尾部空隙较长 → IDLE
+            if !extend_tail && seg_end < b_end {
                 result.push(serde_json::json!({
                     "type": "idle",
-                    "start": gl,
+                    "start": seg_end,
                     "end": b_end,
-                    "duration": b_end - gl,
+                    "duration": b_end - seg_end,
                 }));
             }
         }
@@ -1904,6 +1913,7 @@ pub fn compute_app_segments(
     db_path: &str,
     date: &str,
     idle_threshold_ms: i64,
+    merge_window_ms: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
     // input + prevent_sleep 都算活跃事件（prevent_sleep 表示系统有应用阻止休眠，等同活跃）
     let events = query_system_events(db_path, date, None)?;
@@ -1969,7 +1979,7 @@ pub fn compute_app_segments(
 
     // --- 关键：clamp 到 active 段内 ---
     // 先调用 compute_timeline 拿当天所有 active 段
-    let timeline = compute_timeline(db_path, date, idle_threshold_ms, None)?;
+    let timeline = compute_timeline(db_path, date, idle_threshold_ms, merge_window_ms, None)?;
     let active_ranges: Vec<(i64, i64)> = timeline.iter()
         .filter(|s| s["type"] == "active")
         .filter_map(|s| {

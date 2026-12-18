@@ -1207,6 +1207,21 @@ fn resolve_idle_ms(body: Option<&serde_json::Value>, db_path: &str) -> i64 {
     180_000 // 默认 3 分钟
 }
 
+/// 取 merge_window_ms：common 段 timelineMergeWindowSec（默认 10 秒，范围 1~60）。
+/// 该窗口是活跃段的最小持续时长——组内孤立单笔 input 也按该时长展示为活跃段。
+async fn resolve_merge_window_ms(state: &AppState) -> i64 {
+    let (desc_ini_path, user_ini_path) = {
+        let sg = state.read().await;
+        (sg.desc_ini_path.clone(), sg.user_ini_path.clone())
+    };
+    let cfg = AppConfig::load_with_override(&desc_ini_path, &user_ini_path);
+    let sec = cfg.common.get("timelineMergeWindowSec")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(10)
+        .clamp(1, 60);
+    sec * 1000
+}
+
 /// POST /timeline — 按日期返回状态块列表（off/idle/active/boot/shutdown）
 /// Body: { date: 'YYYY-MM-DD', idleThresholdMs?: 180000 }
 pub async fn timeline(
@@ -1237,12 +1252,13 @@ pub async fn timeline(
     }
 
     let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+    let merge_window_ms = resolve_merge_window_ms(&state).await;
     let now_ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_millis() as i64);
 
-    match db::compute_timeline(&db_path, date, idle_ms, now_ts) {
+    match db::compute_timeline(&db_path, date, idle_ms, merge_window_ms, now_ts) {
         Ok(segments) => Json(serde_json::Value::Array(segments)),
         Err(e) => {
             info!("timeline query error: {}", e);
@@ -1280,8 +1296,9 @@ pub async fn app_segments(
     }
 
     let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+    let merge_window_ms = resolve_merge_window_ms(&state).await;
 
-    match db::compute_app_segments(&db_path, date, idle_ms) {
+    match db::compute_app_segments(&db_path, date, idle_ms, merge_window_ms) {
         Ok(segments) => Json(serde_json::Value::Array(segments)),
         Err(e) => {
             info!("appSegments query error: {}", e);
