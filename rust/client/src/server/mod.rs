@@ -522,6 +522,8 @@ pub fn write_shutdown_event(note: Option<&str>) {
 ///           适合精确追踪每个 App 切换的场景
 ///
 /// 无论哪种模式，窗口过期后都会 INSERT 新记录，last_insert 重置。
+///
+/// app_path 取不到（None / 空串 / 平台占位值）时直接返回，不写库。
 pub fn write_input_event(
     app_path: Option<String>,
     merge_window_sec: Option<i32>,
@@ -533,6 +535,14 @@ pub fn write_input_event(
         .unwrap_or(0);
     // 每次调用都更新，供阻止休眠线程用
     LAST_INPUT_TS.store(ts, Ordering::Relaxed);
+
+    // 取不到前台应用路径时直接丢弃（不落库）：
+    // 锁屏、statProcInfo 关闭、进程路径读取失败（macOS 返回 NotFoundActive / PID:n，
+    // Windows 返回 NotFoundActive / Unknown）都归入此类——这些 input 记录无法归属到
+    // 任何应用，写进 system_event 只会在时间轴里形成空 app_path 噪音。
+    let Some(app_path) = app_path.filter(|p| !crate::winutil::app_path_unresolved(p)) else {
+        return;
+    };
 
     let window_ms = merge_window_sec.map(|s| (s.max(1) as i64) * 1000).unwrap_or(5_000);
     let mut need_insert = false;
@@ -547,7 +557,7 @@ pub fn write_input_event(
             need_insert = true; // 从未 INSERT 过
         } else if (ts - *ins_ts) > window_ms {
             need_insert = true; // 窗口过期
-        } else if ins_path.as_ref() != app_path.as_ref() {
+        } else if ins_path.as_deref() != Some(app_path.as_str()) {
             // 窗口内 path 变了：根据 merge_strict 决定
             if merge_strict {
                 // 严格模式：窗口内只保留第一个 path，变化直接忽略
@@ -582,12 +592,12 @@ pub fn write_input_event(
     {
         let mut last = LAST_INPUT_INSERT.lock().unwrap();
         last.0 = ts;
-        last.1 = app_path.clone();
+        last.1 = Some(app_path.clone());
         if !path_changed {
             last.2 = ts;
         }
     }
-    let _ = db::write_system_event(&db, ts, "input", app_path.as_deref(), None, None);
+    let _ = db::write_system_event(&db, ts, "input", Some(app_path.as_str()), None, None);
 }
 
 /// 获取最近一次 input 事件的时间戳（毫秒），0 表示从未有过 input。
