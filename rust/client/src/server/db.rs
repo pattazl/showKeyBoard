@@ -1908,12 +1908,14 @@ pub fn compute_timeline(
 /// 计算 App 使用时间段（从 input 事件中提取 app_path）。
 /// 返回 [{ appPath, evt, start, end, duration }]，按 start 升序。
 /// evt 为 input（用户操作）或 prevent_sleep（阻止休眠），相同 App 下两者会拆分成不同段。
+/// prevent_sleep 是轮询检测事件：真实阻止休眠起点 = 首笔 ps 时间 - poll_ms（timelinePreventSleepPollSec）。
 /// App 段会自动 clamp 到当天的 active（活跃）段内——off/shutdown/idle 段内不显示 App。
 pub fn compute_app_segments(
     db_path: &str,
     date: &str,
     idle_threshold_ms: i64,
     merge_window_ms: i64,
+    poll_ms: i64,
 ) -> Result<Vec<serde_json::Value>, String> {
     // input + prevent_sleep 都算活跃事件（prevent_sleep 表示系统有应用阻止休眠，等同活跃）
     let events = query_system_events(db_path, date, None)?;
@@ -1974,6 +1976,36 @@ pub fn compute_app_segments(
             };
             raw_apps.push((*start_ts, final_end.max(*start_ts + 1000), cur_app.clone(), cur_evt.clone()));
             i = j;
+        }
+    }
+
+    // prevent_sleep 是轮询检测事件（每 poll_ms 检测一次「最近 poll_ms 内无 input」），
+    // 因此真实阻止休眠起点 = 首笔 ps 时间 - poll_ms。
+    // 把 ps 段起点前移，并让同一 App 紧邻的操作段收在该起点；
+    // 前一段属于其它 App（App 切换导致）时只做夹紧，不吞并其它 App 的时间。
+    if poll_ms > 0 {
+        for idx in 0..raw_apps.len() {
+            if raw_apps[idx].3 != "prevent_sleep" {
+                continue;
+            }
+            let orig_start = raw_apps[idx].0;
+            let mut new_start = orig_start - poll_ms;
+            if idx > 0 {
+                let prev_start = raw_apps[idx - 1].0;
+                let prev_end = raw_apps[idx - 1].1;
+                let same_app = raw_apps[idx - 1].2 == raw_apps[idx].2;
+                let prev_is_input = raw_apps[idx - 1].3 == "input";
+                if same_app && prev_is_input && prev_end == orig_start {
+                    // 同一 App 的操作段紧邻 → 收在真实阻止休眠起点
+                    new_start = new_start.max(prev_start + 1);
+                    raw_apps[idx - 1].1 = new_start;
+                } else {
+                    new_start = new_start.max(prev_end);
+                }
+            }
+            if new_start < raw_apps[idx].1 {
+                raw_apps[idx].0 = new_start;
+            }
         }
     }
 

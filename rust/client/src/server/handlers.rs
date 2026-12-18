@@ -1207,19 +1207,25 @@ fn resolve_idle_ms(body: Option<&serde_json::Value>, db_path: &str) -> i64 {
     180_000 // 默认 3 分钟
 }
 
-/// 取 merge_window_ms：common 段 timelineMergeWindowSec（默认 10 秒，范围 1~60）。
-/// 该窗口是活跃段的最小持续时长——组内孤立单笔 input 也按该时长展示为活跃段。
-async fn resolve_merge_window_ms(state: &AppState) -> i64 {
+/// 取 timeline 相关窗口（毫秒）：
+/// - merge_window_ms：common 段 timelineMergeWindowSec（默认 10 秒，范围 1~60），活跃段最小持续时长；
+/// - poll_ms：common 段 timelinePreventSleepPollSec（默认 40 秒，范围 15~90），
+///   prevent_sleep 是轮询检测事件，真实阻止休眠起点 = ps 时间 - poll_ms。
+async fn resolve_timeline_windows(state: &AppState) -> (i64, i64) {
     let (desc_ini_path, user_ini_path) = {
         let sg = state.read().await;
         (sg.desc_ini_path.clone(), sg.user_ini_path.clone())
     };
     let cfg = AppConfig::load_with_override(&desc_ini_path, &user_ini_path);
-    let sec = cfg.common.get("timelineMergeWindowSec")
+    let merge_sec = cfg.common.get("timelineMergeWindowSec")
         .and_then(|s| s.trim().parse::<i64>().ok())
         .unwrap_or(10)
         .clamp(1, 60);
-    sec * 1000
+    let poll_sec = cfg.common.get("timelinePreventSleepPollSec")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(40)
+        .clamp(15, 90);
+    (merge_sec * 1000, poll_sec * 1000)
 }
 
 /// POST /timeline — 按日期返回状态块列表（off/idle/active/boot/shutdown）
@@ -1252,7 +1258,7 @@ pub async fn timeline(
     }
 
     let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
-    let merge_window_ms = resolve_merge_window_ms(&state).await;
+    let (merge_window_ms, _) = resolve_timeline_windows(&state).await;
     let now_ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()
@@ -1296,9 +1302,9 @@ pub async fn app_segments(
     }
 
     let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
-    let merge_window_ms = resolve_merge_window_ms(&state).await;
+    let (merge_window_ms, poll_ms) = resolve_timeline_windows(&state).await;
 
-    match db::compute_app_segments(&db_path, date, idle_ms, merge_window_ms) {
+    match db::compute_app_segments(&db_path, date, idle_ms, merge_window_ms, poll_ms) {
         Ok(segments) => Json(serde_json::Value::Array(segments)),
         Err(e) => {
             info!("appSegments query error: {}", e);
