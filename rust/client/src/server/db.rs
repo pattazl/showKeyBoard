@@ -1897,7 +1897,8 @@ pub fn compute_timeline(
 }
 
 /// 计算 App 使用时间段（从 input 事件中提取 app_path）。
-/// 返回 [{ appPath, start, end, duration }]，按 start 升序。
+/// 返回 [{ appPath, evt, start, end, duration }]，按 start 升序。
+/// evt 为 input（用户操作）或 prevent_sleep（阻止休眠），相同 App 下两者会拆分成不同段。
 /// App 段会自动 clamp 到当天的 active（活跃）段内——off/shutdown/idle 段内不显示 App。
 pub fn compute_app_segments(
     db_path: &str,
@@ -1907,7 +1908,7 @@ pub fn compute_app_segments(
     // input + prevent_sleep 都算活跃事件（prevent_sleep 表示系统有应用阻止休眠，等同活跃）
     let events = query_system_events(db_path, date, None)?;
     // pts 携带 note，供 gap 超 idle 时判断压缩首尾配对
-    let mut pts: Vec<(i64, String, Option<String>)> = events.iter()
+    let mut pts: Vec<(i64, String, Option<String>, String)> = events.iter()
         .filter(|e| e["evt"] == "input" || e["evt"] == "prevent_sleep")
         .filter_map(|e| {
             let ts = e["ts"].as_i64()?;
@@ -1916,22 +1917,23 @@ pub fn compute_app_segments(
                 return None;
             }
             let note = e["note"].as_str().map(|s| s.to_string());
-            Some((ts, path, note))
+            let evt = e["evt"].as_str().unwrap_or("input").to_string();
+            Some((ts, path, note, evt))
         })
         .collect();
-    pts.sort_by_key(|(ts, _, _)| *ts);
+    pts.sort_by_key(|(ts, _, _, _)| *ts);
 
-    let mut raw_apps: Vec<(i64, i64, String)> = Vec::new();
+    let mut raw_apps: Vec<(i64, i64, String, String)> = Vec::new();
     if !pts.is_empty() {
         let mut i = 0;
         while i < pts.len() {
-            let (start_ts, cur_app, _) = &pts[i];
+            let (start_ts, cur_app, _, cur_evt) = &pts[i];
             let mut j = i + 1;
             let mut end_ts = *start_ts + idle_threshold_ms;
             while j < pts.len() {
-                let (next_ts, next_app, next_note) = &pts[j];
-                if next_app != cur_app {
-                    break; // app 切换 → 截断
+                let (next_ts, next_app, next_note, next_evt) = &pts[j];
+                if next_app != cur_app || next_evt != cur_evt {
+                    break; // app 切换或事件类型（input/prevent_sleep）切换 → 截断
                 }
                 // 正常扩展条件：next_ts <= end_ts
                 // 或者 gap 超了但构成压缩首尾配对（同 app 且 c_next/c_prev 配对）
@@ -1951,8 +1953,8 @@ pub fn compute_app_segments(
                 break; // 真·gap 超 idle → 截断
             }
             let final_end = if j < pts.len() {
-                let (next_ts, next_app, _) = &pts[j];
-                if next_app != cur_app {
+                let (next_ts, next_app, _, next_evt) = &pts[j];
+                if next_app != cur_app || next_evt != cur_evt {
                     *next_ts
                 } else {
                     end_ts
@@ -1960,7 +1962,7 @@ pub fn compute_app_segments(
             } else {
                 end_ts
             };
-            raw_apps.push((*start_ts, final_end.max(*start_ts + 1000), cur_app.clone()));
+            raw_apps.push((*start_ts, final_end.max(*start_ts + 1000), cur_app.clone(), cur_evt.clone()));
             i = j;
         }
     }
@@ -1978,7 +1980,7 @@ pub fn compute_app_segments(
         .collect();
 
     let mut result: Vec<serde_json::Value> = Vec::new();
-    for (app_start, app_end, app_path) in &raw_apps {
+    for (app_start, app_end, app_path, evt) in &raw_apps {
         // 找 overlap 的 active 段，把 App 条切成若干小条
         for &(a_start, a_end) in &active_ranges {
             let clipped_s = (*app_start).max(a_start);
@@ -1987,6 +1989,7 @@ pub fn compute_app_segments(
                 let dur = clipped_e - clipped_s;
                 result.push(serde_json::json!({
                     "appPath": app_path,
+                    "evt": evt,
                     "start": clipped_s,
                     "end": clipped_e,
                     "duration": dur,

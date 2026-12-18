@@ -151,6 +151,8 @@ const i18n = {
     timelineBadgeActive: '活跃',
     timelineBadgeIdle: '空闲',
     timelineBadgeShutdown: '关闭',
+    timelineEvtInput: '用户操作',
+    timelineEvtPreventSleep: '阻止休眠',
   },
   'en-US': {
     today: 'Today',
@@ -189,6 +191,8 @@ const i18n = {
     timelineBadgeActive: 'Active',
     timelineBadgeIdle: 'Idle',
     timelineBadgeShutdown: 'Shutdown',
+    timelineEvtInput: 'User Input',
+    timelineEvtPreventSleep: 'Prevent Sleep',
   },
 };
 
@@ -223,6 +227,8 @@ export default defineComponent({
     const appSegments = ref<any[]>([]);
     const selectedActiveIdx = ref<number>(-1);
     const expandedNames = ref<string[]>(['merged-summary']);
+    // 当前缩放窗口（x 轴百分比 0~100），刷新/轮询时保持不变
+    let lastZoom = { start: 0, end: 100 };
     // 数据源（单选，默认本地 ''；其余为 dbs/ 下的备份库名，不做多源合并）
     const selectedDb = ref<string>('');
     const dbsOption = ref<any[]>([]);
@@ -238,11 +244,11 @@ export default defineComponent({
     const timelineTitle = computed(() => `${dateStr.value} · ${txt.value.timelineTitle}`);
     const activeSegments = computed(() => timeline.value.filter(s => s.type === 'active'));
 
-    // 主状态轴 140px，App 轴 2/3 × 140 ≈ 93px，加 grid padding + xAxis 文字
+    // 主状态轴 140px，App 轴 2/3 × 140 ≈ 93px，加 grid padding + xAxis 文字 + 缩放滑块
     const chartTotalHeight = computed(() => {
       const stateH = 140;
       const appH = Math.round(stateH * 2 / 3);
-      return stateH + appH + 70; // 70 = grid top(6) + bottom(30) + 两行间距
+      return stateH + appH + 70 + 28; // 70 = grid top(6) + bottom(30) + 两行间距；28 = 缩放滑块区
     });
 
     const runTotalMs = computed(() => timeline.value.filter(s => ['active', 'idle', 'boot', 'shutdown'].includes(s.type)).reduce((a, s) => a + (s.duration || 0), 0));
@@ -324,13 +330,17 @@ export default defineComponent({
       // === App timeline series（y: 0.55 ~ 1.0）===
       // 过滤：选中活跃段时只显示该段内的 App，否则显示全天
       let filteredApps = appSegments.value;
-      let xMin = 0, xMax = 100;
+      let focusRange: { start: number; end: number } | null = null;
       if (selectedActiveIdx.value >= 0 && activeSegments.value[selectedActiveIdx.value]) {
         const seg = activeSegments.value[selectedActiveIdx.value];
         filteredApps = appSegments.value.filter(s => s.start >= seg.start && s.end <= seg.end);
-        xMin = ((seg.start - dayStart) / daySpan) * 100;
-        xMax = ((seg.end - dayStart) / daySpan) * 100;
+        focusRange = {
+          start: ((seg.start - dayStart) / daySpan) * 100,
+          end: ((seg.end - dayStart) / daySpan) * 100,
+        };
       }
+      // 缩放窗口：选中活跃段时定位到该段，否则沿用用户当前的缩放状态
+      const zoomRange = focusRange ?? { start: lastZoom.start, end: lastZoom.end };
       // App 颜色分配（10 种轮流，相同 App 固定同色 — 用全天 computed map）
       const appColorMap = allAppColorMap.value;
 
@@ -364,8 +374,11 @@ export default defineComponent({
               const s = rawApps[idx]?.seg;
               if (!s) return '';
               const appName = appPath2Name(s.appPath, store.data?.dataSetting?.appNameList ?? '{}');
+              const evtLabel = s.evt === 'prevent_sleep' ? txt.value.timelineEvtPreventSleep : txt.value.timelineEvtInput;
+              const evtColor = s.evt === 'prevent_sleep' ? '#faad14' : '#18a058';
               return `<b>${appName}</b><br/>
                 <span style="color:#999;font-size:11px">${s.appPath}</span><br/>
+                <span style="color:${evtColor}">● ${evtLabel}</span><br/>
                 ${formatTime(s.start)} — ${formatTime(s.end)}<br/>
                 ${txt.value.timelineBadgeDuration}：${formatDuration(s.duration)}`;
             }
@@ -374,8 +387,8 @@ export default defineComponent({
         },
         xAxis: {
           type: 'value',
-          min: xMin,
-          max: xMax,
+          min: 0,
+          max: 100,
           axisLabel: {
             formatter: (pct: number) => {
               const ts = dayStart + (daySpan * pct / 100);
@@ -396,6 +409,33 @@ export default defineComponent({
             },
           },
         },
+        dataZoom: [
+          // 滚轮 / 双指缩放，拖拽平移
+          {
+            type: 'inside',
+            xAxisIndex: 0,
+            start: zoomRange.start,
+            end: zoomRange.end,
+            filterMode: 'none',
+            zoomOnMouseWheel: true,
+            moveOnMouseMove: true,
+            moveOnMouseWheel: false,
+          },
+          // 底部缩放滚动条
+          {
+            type: 'slider',
+            xAxisIndex: 0,
+            start: zoomRange.start,
+            end: zoomRange.end,
+            filterMode: 'none',
+            height: 16,
+            bottom: 2,
+            showDetail: false,
+            brushSelect: false,
+            showDataShadow: false,
+            labelFormatter: (v: number) => dayjs(dayStart + (daySpan * v / 100)).format('HH:mm'),
+          },
+        ],
         yAxis: {
           type: 'value',
           min: 0,
@@ -448,8 +488,8 @@ export default defineComponent({
                   borderType: 'dashed',
                 },
                 data: [[
-                  { xAxis: Math.max(nowPct, xMin) },
-                  { xAxis: xMax, yAxis: 1 },
+                  { xAxis: nowPct },
+                  { xAxis: 100, yAxis: 1 },
                 ]],
               },
               markLine: {
@@ -477,16 +517,42 @@ export default defineComponent({
               const [x1, topY] = api.coord([leftPct + widthPct, 0.42]);
               const [, botY] = api.coord([0, 0]);
               const color = appColors[idx] || '#888';
-              return {
+              // 同一 App 的 input / prevent_sleep 保持完全相同的颜色，
+              // 仅在 prevent_sleep 段左侧画一条主题色分隔线加以区分
+              const isPreventSleep = rawApps[idx]?.seg?.evt === 'prevent_sleep';
+              const barStart = x0 + 1;
+              const barEnd = x1 - 1;
+              const rect: any = {
                 type: 'rect',
                 shape: {
-                  x: x0 + 1,
+                  x: barStart,
                   y: topY + 1,
-                  width: Math.max(x1 - x0 - 2, 1),
+                  width: Math.max(barEnd - barStart, 1),
                   height: Math.max(botY - topY - 2, 1),
                   r: 2,
                 },
                 style: { fill: color, opacity: 0.92 },
+              };
+              if (!isPreventSleep) return rect;
+              return {
+                type: 'group',
+                children: [
+                  rect,
+                  {
+                    type: 'line',
+                    silent: true,
+                    shape: {
+                      x1: barStart + 0.5,
+                      y1: topY + 2,
+                      x2: barStart + 0.5,
+                      y2: botY - 2,
+                    },
+                    style: {
+                      stroke: store.myTheme === 'dark' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.95)',
+                      lineWidth: 1,
+                    },
+                  },
+                ],
               };
             },
             encode: { x: [0, 2], y: 1 },
@@ -497,6 +563,22 @@ export default defineComponent({
       };
 
       chart.setOption(option, true);
+
+      // 记录用户缩放窗口，刷新时复用（定位活跃段期间由联动逻辑接管）
+      chart.off('datazoom');
+      chart.on('datazoom', (e: any) => {
+        if (selectedActiveIdx.value >= 0) return;
+        const b = e?.batch?.[0] ?? e;
+        if (b && typeof b.start === 'number' && typeof b.end === 'number') {
+          lastZoom = { start: b.start, end: b.end };
+          return;
+        }
+        const opt: any = chart?.getOption?.();
+        const dz = opt?.dataZoom?.[0];
+        if (dz && typeof dz.start === 'number' && typeof dz.end === 'number') {
+          lastZoom = { start: dz.start, end: dz.end };
+        }
+      });
 
       // 点击联动 — 点状态块
       chart.off('click');
@@ -536,6 +618,7 @@ export default defineComponent({
       if (selectedActiveIdx.value < 0) return;
       selectedActiveIdx.value = -1;
       expandedNames.value = activeSegments.value.length > 0 ? ['merged-summary'] : [];
+      lastZoom = { start: 0, end: 100 };
       nextTick(() => { renderChart(); chart?.resize(); });
     }
 
@@ -702,6 +785,7 @@ export default defineComponent({
       chart = null;
     });
     watch(() => dateStr.value, () => {
+      lastZoom = { start: 0, end: 100 };
       refresh(); selectedActiveIdx.value = -1;
       if (isToday.value) startPoll(); else stopPoll();
     });
