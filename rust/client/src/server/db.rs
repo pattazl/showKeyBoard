@@ -1981,8 +1981,8 @@ pub fn compute_app_segments(
 
     // prevent_sleep 是轮询检测事件（每 poll_ms 检测一次「最近 poll_ms 内无 input」），
     // 因此真实阻止休眠起点 = 首笔 ps 时间 - poll_ms。
-    // 把 ps 段起点前移，并让同一 App 紧邻的操作段收在该起点；
-    // 前一段属于其它 App（App 切换导致）时只做夹紧，不吞并其它 App 的时间。
+    // 把 ps 段起点前移，并让前一段收在该起点（前一段必定是不同 App 或同 App 的操作段，
+    // 且其真实最后一笔事件早于该起点——ps 成立的前提就是 poll_ms 内无 input），保证 ps 段不短于轮询间隔。
     if poll_ms > 0 {
         for idx in 0..raw_apps.len() {
             if raw_apps[idx].3 != "prevent_sleep" {
@@ -1992,15 +1992,10 @@ pub fn compute_app_segments(
             let mut new_start = orig_start - poll_ms;
             if idx > 0 {
                 let prev_start = raw_apps[idx - 1].0;
-                let prev_end = raw_apps[idx - 1].1;
-                let same_app = raw_apps[idx - 1].2 == raw_apps[idx].2;
-                let prev_is_input = raw_apps[idx - 1].3 == "input";
-                if same_app && prev_is_input && prev_end == orig_start {
-                    // 同一 App 的操作段紧邻 → 收在真实阻止休眠起点
-                    new_start = new_start.max(prev_start + 1);
+                new_start = new_start.max(prev_start + 1);
+                if raw_apps[idx - 1].1 > new_start {
+                    // 前一段的显示终点原本被拉到 ps 时间，这里收在真实阻止休眠起点
                     raw_apps[idx - 1].1 = new_start;
-                } else {
-                    new_start = new_start.max(prev_end);
                 }
             }
             if new_start < raw_apps[idx].1 {
