@@ -362,16 +362,19 @@ pub async fn exit_server(State(state): State<AppState>) -> impl IntoResponse {
 /// processes records.MinuteRecords → statFreq/appFreq (with lastMinuteRecords /
 /// lastFlagRecord merge), then deletes the MinuteRecords field from the record.
 async fn insert_miniute_fun(state: &AppState, db_path: &str, records: &mut serde_json::Value) {
-    let has_mr = records.get("MinuteRecords")
-        .and_then(|v| v.as_array())
-        .map(|a| !a.is_empty())
-        .unwrap_or(false);
-    if !has_mr {
+    // 先摘掉 MinuteRecords：广播给 Web / 回推给新连接的数据不含该字段。
+    // 空数组也必须摘掉，否则前端会把它当成一个按键数据显示出来
+    // （客户端无任何输入时上报的首帧就是空 MinuteRecords）。
+    let minute_records = records
+        .as_object_mut()
+        .and_then(|obj| obj.remove("MinuteRecords"));
+    let Some(mut arr) = minute_records.and_then(|v| v.as_array().cloned()) else {
+        return;
+    };
+    if arr.is_empty() {
         return;
     }
 
-    let mut arr: Vec<serde_json::Value> =
-        records["MinuteRecords"].as_array().unwrap().clone();
     let last = arr.pop().unwrap(); // Node.js: MinuteRecords.pop() — 去掉最后一个
 
     let last_time = {
@@ -423,11 +426,6 @@ async fn insert_miniute_fun(state: &AppState, db_path: &str, records: &mut serde
     if last.get("LastFlag").and_then(|v| v.as_i64()) == Some(1) {
         info!("lastFlagRecord saved for merge");
         state.write().await.last_flag_record = last;
-    }
-
-    // delete records.MinuteRecords — 广播给 Web 的数据不含该字段
-    if let Some(obj) = records.as_object_mut() {
-        obj.remove("MinuteRecords");
     }
 }
 

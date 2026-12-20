@@ -95,7 +95,11 @@ pub fn build_data_body(shared: &Arc<Shared>) -> Value {
         obj.insert(lower_single_letters(k), json!(v));
     }
     obj.insert("tick".into(), json!(stats.tick));
-    obj.insert("updateTime".into(), json!(stats.update_time));
+    // 还没有任何输入时 updateTime 为空，不下发空字段，
+    // 避免前端把空时间格式化成 "Invalid Date"
+    if !stats.update_time.is_empty() {
+        obj.insert("updateTime".into(), json!(stats.update_time));
+    }
     let cfg = shared.cfg.read().unwrap();
     if cfg.record_minute {
         obj.insert("MinuteRecords".into(), serde_json::to_value(&stats.minute_recs).unwrap_or(json!([])));
@@ -126,6 +130,11 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                 *shared.screen_bounds.lock().unwrap() = (min_l, min_t, max_r, max_b);
                 *shared.monitors.write().unwrap() = mons;
             }
+
+            // 启动即上报一次空统计数据：即使没有任何键鼠输入，服务端也持有一份
+            // 有效的数据结构（tick > 0）。Web 页面通过 WebSocket 握手拿到该快照后
+            // 即可结束“后台通讯中”状态并展示空数据，而不是一直等不到首帧。
+            crate::server::upload_data(build_data_body(&shared));
 
             let mut last_send = Instant::now() - Duration::from_secs(10);
             let mut sent_init_pcinfo = false;
