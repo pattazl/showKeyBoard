@@ -2,8 +2,8 @@
   <n-layout-header bordered class="nav">
     <div class="nav-box">
       <n-text tag="div" class="ui-logo" :depth="1">
-        <span>{{ contentText.title + strVersion }} {{ serverVer }}</span> &nbsp; <a target="_blank"
-            :href="url" :title="urlInfo" :style="{ color: urlColor }" > {{ majorVersion }} </a> 
+        <span>{{ contentText.title + strVersion }} {{ serverVer }}</span> &nbsp; <a :title="urlInfo"
+            :style="{ color: urlColor, cursor: 'pointer', textDecoration: 'underline' }" @click="showDownload = true"> {{ majorVersion }} </a> 
       </n-text>
       <n-space justify="end">
         <n-button v-if="lang === 'zh-CN'" @click="onLangChange('en-US')">
@@ -15,6 +15,14 @@
         </n-button>
       </n-space>
     </div>
+    <n-modal v-model:show="showDownload" preset="card" style="width: 360px" :title="contentText.intro270"
+      :bordered="false" size="small">
+      <n-space vertical :size="12">
+        <span>{{ contentText.intro271 }}</span>
+        <n-button block type="primary" @click="openRelease(githubUrl)">GitHub</n-button>
+        <n-button block @click="openRelease(giteeUrl)">Gitee</n-button>
+      </n-space>
+    </n-modal>
   </n-layout-header>
 </template>
 
@@ -32,8 +40,10 @@ import { ajax } from '@/common';
 type VersionInfoType = {
   latestVer: string;
   info: string;
-  url: string;
 };
+// 下载站点：点击版本号后由用户选择
+const GITHUB_RELEASE_URL = 'https://github.com/pattazl/showkeyboard/releases/latest'
+const GITEE_RELEASE_URL = 'https://gitee.com/pattazl/showkeyboard/releases/latest'
 export default defineComponent({
   name: 'PageHead',
   components: {
@@ -82,21 +92,6 @@ export default defineComponent({
       // 循环访问
       let gitServer = ['https://api.github.com/repos/pattazl/showKeyBoard/releases/latest',
         'https://gitee.com/api/v5/repos/pattazl/showkeyboard/releases/latest']
-      // 获取最新版本信息， lastVer , info
-      let getLatestVerInfo = [
-        (x): VersionInfoType => {
-          let latestVer = x.tag_name;
-          let info = x.body;
-          let url = 'https://github.com/pattazl/showkeyboard/releases/latest'
-          return { latestVer, info, url }
-        }, // 对于github 的获取方式
-        (x): VersionInfoType => {
-          let latestVer = x.tag_name;
-          let info = x.body;
-          let url = 'https://gitee.com/pattazl/showkeyboard/releases/latest'
-          return { latestVer, info, url }
-        }, // 对于gitee 的获取方式
-      ]
       for (let index = 0; index < gitServer.length; index++) {
         const url = gitServer[index] + '?' +new Date().getTime(); // 增加参数避免缓存
         try{
@@ -110,9 +105,9 @@ export default defineComponent({
           // }
         })
         let result = await rsp.json();
-        let info = getLatestVerInfo[index](result)
-        if (typeof info?.latestVer == 'string') {
-          gitServerInfo = info
+        let latestVer = result?.tag_name
+        if (typeof latestVer == 'string') {
+          gitServerInfo = { latestVer, info: result?.body }
           break;
         }
         }catch(e){console.log('get latest version fail,url:'+url)}
@@ -151,9 +146,14 @@ export default defineComponent({
     let gitServerInfo: VersionInfoType = null;
     let serverVer = ref('');
     let urlColor = ref('blue');
-    let url = ref('');
     let urlInfo = ref('');
     let majorVersion = ref('');
+    // 下载站点选择弹窗
+    let showDownload = ref(false);
+    function openRelease(url: string) {
+      showDownload.value = false
+      window.open(url, '_blank')
+    }
     // ajax方式获取服务器端版本号
     onMounted(async () => {
       let res = await ajax('version')
@@ -170,7 +170,6 @@ export default defineComponent({
         //console.log(gitServerInfo.latestVer,mVer)
         if (gitServerInfo != null) {
           // console.log('gitServerInfo')
-          url.value = gitServerInfo.url
           urlInfo.value = `Latest Version: ${gitServerInfo.latestVer} \r\n` + gitServerInfo.info
           // mVer = '1.47'
           if (compareVersions(gitServerInfo.latestVer, mVer) == 1) {
@@ -191,8 +190,11 @@ export default defineComponent({
       serverVer,
       majorVersion,
       urlColor,
-      url,
       urlInfo,
+      showDownload,
+      openRelease,
+      githubUrl: GITHUB_RELEASE_URL,
+      giteeUrl: GITEE_RELEASE_URL,
     };
   },
 });
