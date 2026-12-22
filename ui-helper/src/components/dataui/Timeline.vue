@@ -44,7 +44,16 @@
 
     <!-- 合并图：上半活动时间轴（140px）+ 下半应用时间轴（≈93px = 2/3 × 140）-->
     <n-card :title="timelineTitle" style="margin-top: 4px;">
-      <div ref="chartRef" :style="{ height: chartTotalHeight + 'px', width: '100%' }"></div>
+      <div style="position: relative;">
+        <div ref="chartRef" :style="{ height: chartTotalHeight + 'px', width: '100%' }"></div>
+        <!-- 红线旁当前时刻标签：DOM 绝对定位 snap，不参与动画避免闪烁 -->
+        <div v-if="isToday && nowLabelPos"
+          :style="{ position: 'absolute', left: nowLabelPos.x + 'px', top: nowLabelPos.y + 'px',
+                   color: '#ff4d4f', fontSize: '11px', pointerEvents: 'none',
+                   transform: 'translateY(-100%)', whiteSpace: 'nowrap', zIndex: 10 }">
+          {{ nowLabelText }}
+        </div>
+      </div>
     </n-card>
 
     <!-- 活跃段详情：全部活跃汇总 + 各活跃节点明细（统一 accordion） -->
@@ -220,6 +229,10 @@ export default defineComponent({
     const chartRef = ref<HTMLElement | null>(null);
     let chart: echarts.ECharts | null = null;
 
+    // 红线旁标签位置（DOM snap，不参与动画避免闪烁）
+    const nowLabelPos = ref<{ x: number; y: number } | null>(null);
+    const nowLabelText = ref<string>('');
+
     // === 状态 ===
     const curDate = ref<number>(Date.now());
     const idleMinutes = ref<number>(3);
@@ -306,6 +319,19 @@ export default defineComponent({
       // 未来时间段边界
       const nowPct = Math.min(((Date.now() - dayStart) / daySpan) * 100, 100);
 
+      // 计算红线标签的 DOM 像素位置（snap，不参与 ECharts 动画避免闪烁）
+      if (isToday.value && chartRef.value) {
+        const chartW = chartRef.value.clientWidth;
+        const gridLeft = 34, gridRight = 34, gridTop = 6;
+        const plotW = chartW - gridLeft - gridRight;
+        const nowX = gridLeft + (plotW * nowPct / 100);
+        nowLabelPos.value = { x: nowX + 4, y: gridTop + 2 };
+        nowLabelText.value = dayjs(dayStart + (daySpan * nowPct / 100)).format('HH:mm');
+      } else {
+        nowLabelPos.value = null;
+        nowLabelText.value = '';
+      }
+
       // === 主 timeline series（y: 0 ~ 0.4）===
       let activeIdx = 0;
       const rawSegs = timeline.value.map((seg) => {
@@ -353,6 +379,9 @@ export default defineComponent({
       const appData = rawApps.map(r => ({ value: [r.left, 0, r.width, 100] }));
 
       const option: any = {
+        animationDuration: 3000,
+        animationDurationUpdate: 3000,
+        animationEasingUpdate: 'linear',
         grid: { top: 6, bottom: 32, left: 34, right: 34, height: '80%' },
         tooltip: {
           trigger: 'item',
@@ -500,6 +529,11 @@ export default defineComponent({
                   type: 'solid',
                   color: '#ff4d4f',
                   width: 1.5,
+                },label: {
+                  formatter: () => `${nowPct.toFixed(2)}%`,
+                  color: '#ff4d4f',
+                  fontSize: 11,
+                  // position: 'insideEndTop',
                 },
                 data: [{ xAxis: nowPct }],
               },
@@ -800,6 +834,7 @@ export default defineComponent({
       getSegmentApps, appColumns, expandedNames, chartTotalHeight,
       allActiveApps,
       selectedDb, dbsOption, onDbChange, renderDbOption,
+      nowLabelPos, nowLabelText,
       txt, contentText,
     };
   },

@@ -145,7 +145,7 @@ export default defineComponent({
     }
     let gitServerInfo: VersionInfoType = null;
     let serverVer = ref('');
-    let urlColor = ref('blue');
+    let urlColor = ref('var(--skb-link-color)');
     let urlInfo = ref('');
     let majorVersion = ref('');
     // 下载站点选择弹窗
@@ -173,7 +173,7 @@ export default defineComponent({
           urlInfo.value = `Latest Version: ${gitServerInfo.latestVer} \r\n` + gitServerInfo.info
           // mVer = '1.47'
           if (compareVersions(gitServerInfo.latestVer, mVer) == 1) {
-            urlColor.value = 'red'
+            urlColor.value = 'var(--skb-link-update)'
             majorVersion.value = mVer +' -> ' + gitServerInfo.latestVer
             // console.log('new')
           }

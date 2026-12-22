@@ -9,7 +9,7 @@
 </template>
 
 <script lang="ts">
-import { computed, defineComponent ,ref } from 'vue';
+import { computed, defineComponent ,ref, watchEffect } from 'vue';
 import { zhCN, enUS,dateZhCN,dateEnUS } from 'naive-ui'
 import { defineStore ,storeToRefs } from 'pinia'
 import {
@@ -45,6 +45,10 @@ export default defineComponent({
   },
   setup() {
     const store= useAustinStore();
+    // 把当前主题同步成 <html> 上的类名，供全局 CSS（超链接、首页介绍等）区分深浅色
+    watchEffect(() => {
+      document.documentElement.classList.toggle('skb-dark', store.myTheme === 'dark');
+    });
     //const { myTheme } = storeToRefs(store)
     return {
       theme: computed(() => (store.myTheme === 'dark' ? darkTheme : lightTheme)),
@@ -62,6 +66,25 @@ Element.prototype.scrollIntoView = function () {
 </script>
 
 <style>
+/* 主题相关的颜色变量：html.skb-dark 由 App.vue 根据当前主题动态切换 */
+:root {
+  --skb-link-color: #1f6feb;
+  --skb-link-hover: #0a58ca;
+  --skb-link-update: #d03050;
+  --skb-text: #333;
+  --skb-border: #d9d9d9;
+  --skb-table-head-bg: #f5f5f5;
+}
+
+html.skb-dark {
+  --skb-link-color: #70b8ff;
+  --skb-link-hover: #9ccaff;
+  --skb-link-update: #ff7b8a;
+  --skb-text: rgba(255, 255, 255, 0.82);
+  --skb-border: rgba(255, 255, 255, 0.22);
+  --skb-table-head-bg: rgba(255, 255, 255, 0.08);
+}
+
 html,
 body,
 #app {
@@ -79,8 +102,31 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 统一超链接样式：深浅主题各自取色，保证对比度 */
 a {
+  color: var(--skb-link-color);
   text-decoration: none;
+  transition: color 0.2s;
+}
+
+a:hover {
+  color: var(--skb-link-hover);
+  text-decoration: underline;
+}
+
+/* 首页介绍（v-html 内容）：文字与表格跟随主题 */
+.home-intro {
+  color: var(--skb-text);
+}
+
+.home-intro table,
+.home-intro th,
+.home-intro td {
+  border: 1px solid var(--skb-border);
+}
+
+.home-intro thead tr {
+  background: var(--skb-table-head-bg);
 }
 
 .n-card.modal-card {

@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div class="code-diff">
     <div @click="diffHtmlClicked" v-html="diffHtml"></div>
   </div>
 </template>
@@ -166,5 +166,102 @@ export default {
 <style scoped>
 .d2h-file-name-wrapper {
   display: flex
+}
+</style>
+
+<style>
+/* diff2html 自带样式只有浅色配色，深色主题下统一覆盖为深色 */
+html.skb-dark .code-diff .d2h-file-wrapper {
+  border-color: #3c3c3c;
+  background-color: #1e1e1e;
+}
+
+html.skb-dark .code-diff .d2h-file-header {
+  background-color: #2b2b2b;
+  border-bottom-color: #3c3c3c;
+  color: #e6e6e6;
+}
+
+html.skb-dark .code-diff .d2h-file-collapse {
+  border-color: #3c3c3c;
+  color: #e6e6e6;
+}
+
+html.skb-dark .code-diff .d2h-file-collapse.d2h-selected {
+  background-color: #0e639c;
+}
+
+html.skb-dark .code-diff .d2h-code-linenumber,
+html.skb-dark .code-diff .d2h-code-side-linenumber {
+  background-color: #252526;
+  border-color: #3c3c3c;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+html.skb-dark .code-diff .d2h-code-line-ctn {
+  color: #d4d4d4;
+}
+
+html.skb-dark .code-diff .d2h-del {
+  background-color: rgba(248, 81, 73, 0.15);
+  border-color: #6b2b2b;
+}
+
+html.skb-dark .code-diff .d2h-ins {
+  background-color: rgba(46, 160, 67, 0.15);
+  border-color: #2b5c34;
+}
+
+html.skb-dark .code-diff .d2h-file-diff .d2h-del.d2h-change {
+  background-color: rgba(248, 81, 73, 0.25);
+}
+
+html.skb-dark .code-diff .d2h-file-diff .d2h-ins.d2h-change {
+  background-color: rgba(46, 160, 67, 0.25);
+}
+
+html.skb-dark .code-diff .d2h-code-line del,
+html.skb-dark .code-diff .d2h-code-side-line del {
+  background-color: rgba(248, 81, 73, 0.4);
+}
+
+html.skb-dark .code-diff .d2h-code-line ins,
+html.skb-dark .code-diff .d2h-code-side-line ins {
+  background-color: rgba(63, 185, 80, 0.4);
+}
+
+html.skb-dark .code-diff .d2h-info {
+  background-color: #22303c;
+  border-color: #3c3c3c;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+html.skb-dark .code-diff .d2h-code-side-emptyplaceholder,
+html.skb-dark .code-diff .d2h-emptyplaceholder {
+  background-color: #252526;
+  border-color: #3c3c3c;
+}
+
+html.skb-dark .code-diff .d2h-lines-added {
+  border-color: #2b5c34;
+  color: #3fb950;
+}
+
+html.skb-dark .code-diff .d2h-lines-deleted {
+  border-color: #6b2b2b;
+  color: #f85149;
+}
+
+html.skb-dark .code-diff .d2h-file-list-wrapper a,
+html.skb-dark .code-diff .d2h-file-list-wrapper a:visited {
+  color: var(--skb-link-color);
+}
+
+html.skb-dark .code-diff .d2h-file-list>li {
+  border-bottom-color: #3c3c3c;
+}
+
+html.skb-dark .code-diff .d2h-tag {
+  background-color: #1e1e1e;
 }
 </style>
