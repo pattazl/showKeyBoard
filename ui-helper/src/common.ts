@@ -674,8 +674,7 @@ function minute2Hour(minutes) {
   }
 }
 // 导出为制表符分隔的文本
-const exportToText = (columns, tableData) => {
-  debugger
+const exportToText = (columns, tableData, fileName?: string) => {
   // 1. 创建表头行
   const headerRow = columns.map(col => col.title).join('\t')
 
@@ -694,7 +693,7 @@ const exportToText = (columns, tableData) => {
   // 创建下载链接
   const link = document.createElement('a')
   link.href = url
-  link.download = 'Keys_' + new Date().toISOString().slice(0, 10) + '.txt'
+  link.download = fileName || 'Keys_' + new Date().toISOString().slice(0, 10) + '.txt'
   link.click()
 
   // 释放URL对象

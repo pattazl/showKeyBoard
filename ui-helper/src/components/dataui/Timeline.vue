@@ -62,9 +62,12 @@
         <!-- 全部活跃汇总（默认展开） -->
         <n-collapse-item name="merged-summary">
           <template #header>
-            <n-space>
+            <n-space align="center">
               <n-tag type="info" round>{{ txt.mergedView }}</n-tag>
               <span style="color: #888; font-size: 12px;">({{ activeSegments.length }} {{ txt.activeBadge }}, {{ formatDuration(activeTotalMs) }})</span>
+              <n-button size="tiny" type="primary" secondary @click.stop="exportMerged">
+                {{ contentText.intro213 }}
+              </n-button>
             </n-space>
           </template>
           <div style="width: 100%;">
@@ -85,10 +88,14 @@
           :name="'active-' + idx"
         >
           <template #header>
-            <n-space>
+            <n-space align="center">
               <n-tag type="success" round>{{ txt.activeBadge }}</n-tag>
               <span>{{ formatTime(seg.start) }} — {{ formatTime(seg.end) }}</span>
               <span style="color: #999;">({{ formatDuration(seg.duration) }})</span>
+              <n-button size="tiny" type="primary" secondary :disabled="getSegmentApps(seg).length === 0"
+                @click.stop="exportSegment(seg)">
+                {{ contentText.intro213 }}
+              </n-button>
             </n-space>
           </template>
           <div v-if="getSegmentApps(seg).length > 0">
@@ -117,7 +124,7 @@ import * as echarts from 'echarts';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import 'dayjs/locale/en';
-import { ajax, appPath2Name, getDbs, setDbSel, setLangContent } from '@/common.ts';
+import { ajax, appPath2Name, getDbs, setDbSel, setLangContent, exportToText } from '@/common.ts';
 import { useAustinStore } from '@/App.vue';
 import content from '@/content.js';
 
@@ -787,6 +794,19 @@ export default defineComponent({
       { title: txt.value.tablePercent, key: 'percent', width: 80, sorter: (a: any, b: any) => parseFloat(a.percent) - parseFloat(b.percent) },
     ]);
 
+    // 导出表格为 txt（制表符分隔），文件名带上日期与时间段便于区分
+    function exportMerged() {
+      if (allActiveApps.value.length === 0) return;
+      exportToText(appColumns.value, allActiveApps.value,
+        `Timeline_${dateStr.value}_${txt.value.mergedView}.txt`);
+    }
+    function exportSegment(seg: any) {
+      const rows = getSegmentApps(seg);
+      if (rows.length === 0) return;
+      const range = `${dayjs(seg.start).format('HHmmss')}-${dayjs(seg.end).format('HHmmss')}`;
+      exportToText(appColumns.value, rows, `Timeline_${dateStr.value}_${range}.txt`);
+    }
+
     let resizeObserver: ResizeObserver | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let refreshing = false;
@@ -835,6 +855,7 @@ export default defineComponent({
       allActiveApps,
       selectedDb, dbsOption, onDbChange, renderDbOption,
       nowLabelPos, nowLabelText,
+      exportMerged, exportSegment,
       txt, contentText,
     };
   },
