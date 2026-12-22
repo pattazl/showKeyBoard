@@ -1311,6 +1311,50 @@ pub async fn app_segments(
     }
 }
 
+/// POST /rangeStats — 按日期区间统计关机 / 开机 / 空闲 / 活跃时间与各 App 占比
+/// Body: { start: 'YYYY-MM-DD', end: 'YYYY-MM-DD', idleThresholdMs?: 180000, db?: '' }
+pub async fn range_stats(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let start = body.as_ref()
+        .and_then(|b| b.get("start"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let end = body.as_ref()
+        .and_then(|b| b.get("end"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    if start.is_empty() || end.is_empty() || end < start {
+        return Json(serde_json::json!({"ok": false, "msg": "invalid date range"}));
+    }
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
+        return Json(serde_json::json!({"ok": false, "msg": "db not found"}));
+    }
+
+    let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+    let (merge_window_ms, poll_ms) = resolve_timeline_windows(&state).await;
+
+    match db::compute_range_stats(&db_path, start, end, idle_ms, merge_window_ms, poll_ms) {
+        Ok(stats) => Json(stats),
+        Err(e) => {
+            info!("rangeStats query error: {}", e);
+            Json(serde_json::json!({"ok": false, "msg": e}))
+        }
+    }
+}
+
 /// POST /systemEvents — 按日期查询原始 system_event 列表（调试用）
 /// Body: { date, evt?: 'boot'|'shutdown'|'input'|'idle_start' }
 pub async fn system_events(

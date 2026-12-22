@@ -1,6 +1,17 @@
 <template>
-  <div style="padding: 4px;">
-    <!-- 顶部工具栏 -->
+  <div>
+    <!-- 右侧导航：浮动 + 吸附，自身占 120px 宽度，左侧内容按此宽度缩进 -->
+    <div style="margin-right: 100px;float: right; ">
+      <n-anchor affix :top="80" style="z-index: 10; font-size: 18px; " :bound="50" :show-rail="false"
+        :ignore-gap="true" type='block' position='fix'>
+        <n-anchor-link :title="txt.navDay" href="#timeline-day" />
+        <n-anchor-link :title="txt.navRange" href="#timeline-range" />
+      </n-anchor>
+    </div>
+    <div style="margin-right: 100px;">
+    <!-- 一、按天查看 -->
+    <div id="timeline-day">
+      <!-- 顶部工具栏 -->
     <div style="margin-bottom: 4px;">
       <n-space style="font-size:14px" :class="store.myTheme == 'dark' ? 'mydark' : 'mylight'">
         <span>{{ dateLabel }}</span>
@@ -114,19 +125,77 @@
         {{ txt.noActive }}
       </div>
     </div>
+    </div>
+
+    <!-- 二、时间段统计 -->
+    <div id="timeline-range" style="margin-top: 24px;">
+      <n-card :title="txt.rangeTitle">
+        <n-space style="font-size:14px" :class="store.myTheme == 'dark' ? 'mydark' : 'mylight'" align="center">
+          <span>{{ txt.rangeStart }}</span>
+          <n-date-picker v-model:value="rangeStart" type="date" size="small" :is-date-disabled="disableStartDate" />
+          <span>{{ txt.rangeEnd }}</span>
+          <n-date-picker v-model:value="rangeEnd" type="date" size="small" :is-date-disabled="disableEndDate" />
+          <n-button size="small" type="primary" :loading="rangeLoading" @click="refreshRange">
+            {{ txt.rangeQuery }}
+          </n-button>
+        </n-space>
+      </n-card>
+
+      <!-- 旭日图：总共时间 → 关机/开机 → 空闲/活跃 → 各应用 -->
+      <n-card :title="txt.rangeSunTitle" style="margin-top: 8px;">
+        <div ref="sunRef" style="width: 100%; height: 480px;"></div>
+        <!-- 旭日图层级导航 -->
+        <n-breadcrumb style="margin-top: 8px;">
+          <n-breadcrumb-item v-for="(item, i) in sunPathView" :key="item.id">
+            <a v-if="i < sunPathView.length - 1" style="cursor: pointer;" @click="drillTo(item.id)">{{ item.name }}</a>
+            <span v-else>{{ item.name }}</span>
+          </n-breadcrumb-item>
+        </n-breadcrumb>
+        <div v-if="!rangeStats.totalMs" style="color: #888; text-align: center; padding: 10px 0;">
+          {{ txt.rangeEmpty }}
+        </div>
+      </n-card>
+
+      <!-- 各应用占比表格 -->
+      <n-card :title="txt.rangeAppTitle" style="margin-top: 8px;">
+        <div style="margin-bottom: 8px;">
+          <n-button size="small" type="primary" secondary :disabled="rangeApps.length === 0" @click="exportRangeApps">
+            {{ contentText.intro213 }}
+          </n-button>
+        </div>
+        <n-data-table :columns="rangeColumns" :data="rangeApps" size="small" :pagination="false" :bordered="false" />
+      </n-card>
+    </div>
+    </div>
   </div>
 </template>
 
 <script lang="ts">
 import { defineComponent, ref, onMounted, onUnmounted, computed, watch, nextTick, h } from 'vue';
-import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect, NTooltip, useMessage, useDialog } from 'naive-ui';
-import * as echarts from 'echarts';
+import { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect, NTooltip, NBreadcrumb, NBreadcrumbItem, NAnchor, NAnchorLink, useMessage, useDialog } from 'naive-ui';
+// 按需引入 ECharts，仅打包实际用到的图表与组件，显著减小产物体积
+import * as echarts from 'echarts/core';
+import type { EChartsType } from 'echarts/core';
+import { CustomChart, SunburstChart } from 'echarts/charts';
+import { GridComponent, TooltipComponent, DataZoomComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import 'dayjs/locale/en';
 import { ajax, appPath2Name, getDbs, setDbSel, setLangContent, exportToText } from '@/common.ts';
 import { useAustinStore } from '@/App.vue';
 import content from '@/content.js';
+
+echarts.use([
+  CustomChart,
+  SunburstChart,
+  GridComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  MarkLineComponent,
+  MarkAreaComponent,
+  CanvasRenderer,
+]);
 
 // 中英文文案
 const i18n = {
@@ -169,6 +238,21 @@ const i18n = {
     timelineBadgeShutdown: '关闭',
     timelineEvtInput: '用户操作',
     timelineEvtPreventSleep: '阻止休眠',
+    navDay: '按天查看',
+    navRange: '时间段统计',
+    rangeTitle: '时间段统计',
+    rangeStart: '开始',
+    rangeEnd: '结束',
+    rangeQuery: '查询',
+    rangeSunTitle: '时间分布',
+    rangeAppTitle: '各应用占比',
+    totalTime: '总共时间',
+    totalOff: '总关机时间',
+    totalRun: '总开机时间',
+    idleTime: '空闲时间',
+    activeTime: '活跃时间',
+    rangeEmpty: '所选时间段内没有统计数据',
+    rangeFail: '统计失败：',
   },
   'en-US': {
     today: 'Today',
@@ -209,6 +293,21 @@ const i18n = {
     timelineBadgeShutdown: 'Shutdown',
     timelineEvtInput: 'User Input',
     timelineEvtPreventSleep: 'Prevent Sleep',
+    navDay: 'By Day',
+    navRange: 'Range Stats',
+    rangeTitle: 'Range Statistics',
+    rangeStart: 'Start',
+    rangeEnd: 'End',
+    rangeQuery: 'Query',
+    rangeSunTitle: 'Time Distribution',
+    rangeAppTitle: 'App Share',
+    totalTime: 'Total Time',
+    totalOff: 'Shutdown Time',
+    totalRun: 'Uptime',
+    idleTime: 'Idle Time',
+    activeTime: 'Active Time',
+    rangeEmpty: 'No data in the selected range',
+    rangeFail: 'Statistics failed: ',
   },
 };
 
@@ -221,7 +320,7 @@ const appColorPalette = ['#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de', 
 
 export default defineComponent({
   name: 'Timeline',
-  components: { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect },
+  components: { NCard, NSpace, NButton, NDatePicker, NInputNumber, NTag, NCollapse, NCollapseItem, NDataTable, NSelect, NAnchor, NAnchorLink, NBreadcrumb, NBreadcrumbItem },
   setup() {
     const store = useAustinStore();
     const message = useMessage();
@@ -234,7 +333,7 @@ export default defineComponent({
     const contentText = computed(() => { setLangContent(content[lang.value]); return content[lang.value]; });
 
     const chartRef = ref<HTMLElement | null>(null);
-    let chart: echarts.ECharts | null = null;
+    let chart: EChartsType | null = null;
 
     // 红线旁标签位置（DOM snap，不参与动画避免闪烁）
     const nowLabelPos = ref<{ x: number; y: number } | null>(null);
@@ -688,6 +787,7 @@ export default defineComponent({
     function onDbChange(v: string) {
       setDbSel(v);
       refresh();
+      refreshRange();
     }
 
     function deleteData() {
@@ -807,6 +907,246 @@ export default defineComponent({
       exportToText(appColumns.value, rows, `Timeline_${dateStr.value}_${range}.txt`);
     }
 
+    // =============== 时间段统计（后端聚合） ===============
+    const sunRef = ref<HTMLElement | null>(null);
+    let sunChart: EChartsType | null = null;
+    const rangeStart = ref<number>(dayjs().subtract(6, 'day').startOf('day').valueOf());
+    const rangeEnd = ref<number>(Date.now());
+    const rangeLoading = ref(false);
+    const emptyRange = () => ({ totalMs: 0, offMs: 0, runMs: 0, idleMs: 0, activeMs: 0, appTotalMs: 0, apps: [] as any[] });
+    const rangeStats = ref<any>(emptyRange());
+    // 旭日图当前钻取路径（节点 id），用于下方层级导航
+    const sunPath = ref<string[]>(['total']);
+    let rangeRefreshing = false;
+
+    // 日期选择限制：不能选择未来日期，结束日期不能早于开始日期
+    const disableStartDate = (ts: number) => ts > Date.now() || ts > (rangeEnd.value ?? Date.now());
+    const disableEndDate = (ts: number) => ts > Date.now() || ts < (rangeStart.value ?? 0);
+
+    const rangeApps = computed<any[]>(() => {
+      const list = (rangeStats.value.apps || []) as any[];
+      return list.map((a, i) => ({
+        appPath: a.appPath,
+        appName: appPath2Name(a.appPath, store.data?.dataSetting?.appNameList ?? '{}'),
+        color: appColorPalette[i % appColorPalette.length],
+        duration: a.duration || 0,
+        durationText: formatDuration(a.duration || 0),
+        percent: a.percent ?? 0,
+        percentText: (a.percent ?? 0).toFixed(1) + '%',
+      }));
+    });
+
+    const rangeColumns = computed<any>(() => [
+      {
+        title: txt.value.tableApp,
+        key: 'appName',
+        width: 220,
+        sorter: (a: any, b: any) => a.appName.localeCompare(b.appName),
+        render: (row: any) => h('span', { style: 'display:inline-flex;align-items:center;gap:6px' }, [
+          h('span', { style: 'width:10px;height:10px;background:' + (row.color || '#888') + ';border-radius:2px;flex-shrink:0' }),
+          row.appName,
+        ]),
+      },
+      { title: txt.value.tablePath, key: 'appPath', ellipsis: { tooltip: true }, sorter: (a: any, b: any) => a.appPath.localeCompare(b.appPath) },
+      { title: txt.value.tableDuration, key: 'durationText', width: 160, sorter: (a: any, b: any) => a.duration - b.duration },
+      { title: txt.value.tablePercent, key: 'percentText', width: 100, sorter: (a: any, b: any) => a.percent - b.percent },
+    ]);
+
+    // 旭日图数据：总共时间 → 关机/开机 → 空闲/活跃 → 各应用
+    const rangeTree = computed<any>(() => {
+      const s = rangeStats.value;
+      const appNodes = rangeApps.value.map((a, i) => ({
+        id: 'app-' + i,
+        name: a.appName,
+        value: a.duration,
+        itemStyle: { color: appColorPalette[i % appColorPalette.length] },
+      }));
+      return {
+        id: 'total',
+        name: txt.value.totalTime,
+        value: s.totalMs || 0,
+        itemStyle: { color: store.myTheme === 'dark' ? '#4a4a4a' : '#bfbfbf' },
+        children: [
+          { id: 'off', name: txt.value.totalOff, value: s.offMs || 0, itemStyle: { color: '#8c8c8c' } },
+          {
+            id: 'run',
+            name: txt.value.totalRun,
+            value: s.runMs || 0,
+            itemStyle: { color: '#5470c6' },
+            children: [
+              { id: 'idle', name: txt.value.idleTime, value: s.idleMs || 0, itemStyle: { color: '#6a5acd' } },
+              {
+                id: 'active',
+                name: txt.value.activeTime,
+                value: s.activeMs || 0,
+                itemStyle: { color: '#18a058' },
+                children: appNodes,
+              },
+            ],
+          },
+        ],
+      };
+    });
+
+    function sunNodeName(id: string) {
+      const t = txt.value;
+      switch (id) {
+        case 'total': return t.totalTime;
+        case 'off': return t.totalOff;
+        case 'run': return t.totalRun;
+        case 'idle': return t.idleTime;
+        case 'active': return t.activeTime;
+        case 'apps': return t.rangeAppTitle;
+        default: {
+          const idx = Number(id.replace('app-', ''));
+          return rangeApps.value[idx]?.appName ?? id;
+        }
+      }
+    }
+    const sunPathView = computed(() => sunPath.value.map(id => ({ id, name: sunNodeName(id) })));
+
+    // 节点 id → 层级路径（树结构固定，直接推导）
+    function nodePath(id: string): string[] {
+      if (id === 'total') return ['total'];
+      if (id === 'off' || id === 'run') return ['total', id];
+      if (id === 'idle' || id === 'active') return ['total', 'run', id];
+      if (id.startsWith('app-')) return ['total', 'run', 'active', id];
+      return ['total'];
+    }
+
+    function renderSun() {
+      if (!sunRef.value) return;
+      if (!sunChart) sunChart = echarts.init(sunRef.value, store.myTheme === 'dark' ? 'dark' : undefined);
+      const option: any = {
+        tooltip: {
+          trigger: 'item',
+          formatter: (p: any) => {
+            const val = p.value || 0;
+            const info = p.treePathInfo || [];
+            const parentVal = info.length > 1 ? (info[info.length - 2].value || 0) : val;
+            const pct = parentVal > 0 ? ((val / parentVal) * 100).toFixed(1) + '%' : '-';
+            return `<b>${p.name}</b><br/>${txt.value.timelineBadgeDuration}：${formatDuration(val)}<br/>${txt.value.percent}：${pct}`;
+          },
+        },
+        series: [{
+          type: 'sunburst',
+          data: [rangeTree.value],
+          radius: ['0%', '90%'],
+          nodeClick: false,
+          sort: (a: any, b: any) => (b.getValue?.() ?? 0) - (a.getValue?.() ?? 0),
+          emphasis: { focus: 'ancestor' },
+          itemStyle: {
+            borderColor: store.myTheme === 'dark' ? '#1f1f1f' : '#fff',
+            borderWidth: 1,
+          },
+          // 默认标签（应用层）：沿半径方向，放不下时截断
+          label: {
+            rotate: 'radial',
+            fontSize: 11,
+            minAngle: 10,
+            overflow: 'truncate',
+            formatter: (p: any) => p.name,
+          },
+          // 每层单独设置标签，避免内圈文字沿半径方向溢出互相叠压。
+          // 注意 sunburst 的 levels[0] 对应内部虚拟根，真实数据从 levels[1] 开始。
+          levels: [
+            // levels[0]：内部虚拟根（不可见），与第一层保持一致
+            {
+              r0: '0%', r: '16%',
+              label: { position: 'inside', rotate: 0, fontSize: 12, formatter: (p: any) => p.name },
+            },
+            // 总共时间（圆心只显示名称，避免文字撑出内圆与下一层重叠）
+            {
+              r0: '0%', r: '16%',
+              label: { position: 'inside', rotate: 0, fontSize: 12, formatter: (p: any) => p.name },
+            },
+            // 总关机时间 / 总开机时间（水平居中，环内空间充足）
+            {
+              r0: '16%', r: '40%',
+              label: {
+                position: 'inside', rotate: 0, fontSize: 12,
+                formatter: (p: any) => `${p.name}\n${formatDuration(p.value || 0)}`,
+              },
+            },
+            // 空闲时间 / 活跃时间（角度过小的扇区隐藏标签，限制文字宽度防止溢出）
+            {
+              r0: '40%', r: '62%',
+              label: {
+                position: 'inside', rotate: 0, fontSize: 11, minAngle: 15,
+                width: 110, overflow: 'truncate',
+                formatter: (p: any) => `${p.name}\n${formatDuration(p.value || 0)}`,
+              },
+            },
+            // 各应用（标签沿半径方向，放不下时截断）
+            {
+              r0: '62%', r: '90%',
+              label: {
+                position: 'inside', rotate: 'radial', fontSize: 11, minAngle: 10,
+                overflow: 'truncate', formatter: (p: any) => p.name,
+              },
+            },
+          ],
+        }],
+      };
+      sunChart.setOption(option, true);
+      sunChart.off('click');
+      sunChart.on('click', (p: any) => {
+        const id = p?.data?.id;
+        if (typeof id === 'string') drillTo(id);
+      });
+    }
+
+    // 钻取到指定层级，并同步下方层级导航
+    function drillTo(id: string) {
+      const path = nodePath(id);
+      if (path.join('/') === sunPath.value.join('/')) return;
+      sunPath.value = path;
+      sunChart?.dispatchAction({ type: 'sunburstRootToNode', targetNodeId: id });
+    }
+
+    async function refreshRange() {
+      if (rangeRefreshing) return;
+      rangeRefreshing = true;
+      rangeLoading.value = true;
+      try {
+        let s = dayjs(rangeStart.value).format('YYYY-MM-DD');
+        let e = dayjs(rangeEnd.value).format('YYYY-MM-DD');
+        if (s > e) { const t = s; s = e; e = t; }
+        const r = await ajax('rangeStats', {
+          start: s, end: e,
+          idleThresholdMs: Math.round(idleMinutes.value * 60_000),
+          db: selectedDb.value,
+        });
+        if (r && r.ok === false) {
+          message.error(txt.value.rangeFail + (r.msg || ''));
+          rangeStats.value = emptyRange();
+        } else {
+          rangeStats.value = Object.assign(emptyRange(), r || {});
+        }
+        sunPath.value = ['total'];
+        nextTick(() => { renderSun(); sunChart?.resize(); });
+      } catch (e: any) {
+        console.error('rangeStats refresh error', e);
+        rangeStats.value = emptyRange();
+        nextTick(() => renderSun());
+      } finally {
+        rangeRefreshing = false;
+        rangeLoading.value = false;
+      }
+    }
+
+    function exportRangeApps() {
+      if (rangeApps.value.length === 0) return;
+      const cols = [
+        { title: txt.value.tableApp, key: 'appName' },
+        { title: txt.value.tablePath, key: 'appPath' },
+        { title: txt.value.tableDuration, key: 'durationText' },
+        { title: txt.value.tablePercent, key: 'percentText' },
+      ];
+      exportToText(cols, rangeApps.value,
+        `Timeline_${dayjs(rangeStart.value).format('YYYYMMDD')}-${dayjs(rangeEnd.value).format('YYYYMMDD')}_${txt.value.rangeAppTitle}.txt`);
+    }
+
     let resizeObserver: ResizeObserver | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let refreshing = false;
@@ -818,6 +1158,7 @@ export default defineComponent({
 
     onMounted(() => {
       refresh();
+      refreshRange();
       // 异步加载可选数据源（默认本地 ''），单选，不做多源合并
       (async () => {
         try {
@@ -827,8 +1168,9 @@ export default defineComponent({
         } catch { }
       })();
       nextTick(() => {
-        resizeObserver = new ResizeObserver(() => chart?.resize());
+        resizeObserver = new ResizeObserver(() => { chart?.resize(); sunChart?.resize(); });
         if (chartRef.value) resizeObserver.observe(chartRef.value);
+        if (sunRef.value) resizeObserver.observe(sunRef.value);
       });
       if (isToday.value) startPoll();
     });
@@ -837,13 +1179,18 @@ export default defineComponent({
       resizeObserver?.disconnect();
       chart?.dispose();
       chart = null;
+      sunChart?.dispose();
+      sunChart = null;
     });
     watch(() => dateStr.value, () => {
       lastZoom = { start: 0, end: 100 };
       refresh(); selectedActiveIdx.value = -1;
       if (isToday.value) startPoll(); else stopPoll();
     });
-    watch(idleMinutes, () => refresh());
+    watch(idleMinutes, () => { refresh(); refreshRange(); });
+    // 时间段变化后自动重新统计；语言切换后重绘旭日图文字
+    watch([rangeStart, rangeEnd], () => refreshRange());
+    watch(lang, () => { sunPath.value = ['total']; nextTick(() => renderSun()); });
 
     return {
       store, chartRef, curDate, idleMinutes, defaultDate,
@@ -856,6 +1203,10 @@ export default defineComponent({
       selectedDb, dbsOption, onDbChange, renderDbOption,
       nowLabelPos, nowLabelText,
       exportMerged, exportSegment,
+      // 时间段统计
+      sunRef, rangeStart, rangeEnd, rangeLoading, rangeStats, rangeApps,
+      rangeColumns, sunPathView, disableStartDate, disableEndDate,
+      refreshRange, drillTo, exportRangeApps,
       txt, contentText,
     };
   },

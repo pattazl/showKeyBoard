@@ -24,7 +24,9 @@
               <component :is="Component" :key="$route.path" :lang="lang"/>
             </router-view>
           </n-layout-content>
-          <div v-if="!showMain"><img :src="myImage"></div>
+          <div v-if="!showMain" class="page-loading">
+            <div class="page-loading__spinner"></div>
+          </div>
         </n-layout>
       </n-layout>
     </n-layout>
@@ -45,7 +47,6 @@ import { deepCopy,ajax,str2Type, openWS, closeWS
   ,fingerKeyMap,mouseKeyMap,updateFingerMap,updateMouseMap,
  } from '@/common.ts'
 import { useAustinStore } from '@/App.vue'
-import myImage from '@/res/loading.gif';
 
 export default defineComponent({
   name: 'ServerPage',
@@ -211,13 +212,35 @@ export default defineComponent({
       menuOptions,
       contentText,
       showMain,
-      myImage,
     };
   },
 });
 </script>
 
 <style scoped>
+/* 配置加载中的等待动画：纯 CSS 圆环旋转，代替原来的 loading.gif */
+.page-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100vh - var(--header-height));
+}
+
+.page-loading__spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(128, 128, 128, 0.25);
+  border-top-color: #18a058;
+  border-radius: 50%;
+  animation: page-loading-spin 0.8s linear infinite;
+}
+
+@keyframes page-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .content-box {
   border:1px solid red;
   text-align: left;

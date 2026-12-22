@@ -2040,4 +2040,121 @@ pub fn compute_app_segments(
     Ok(result)
 }
 
+/// 统计日期区间 [start_date, end_date] 内的关机 / 开机 / 空闲 / 活跃时间与各 App 使用时长。
+/// - 未来日期不计入统计；当天只统计到当前时刻。
+/// - offMs：关机时间（OFF 段）；runMs：开机时间 = 区间总时长 - 关机时间。
+/// - idleMs / activeMs：开机时间内的空闲与活跃时长。
+/// - apps：按 appPath 聚合所有活跃段内的 App 时长，percent 为占全部 App 时长的百分比。
+///   统计全部在服务端完成，前端只负责展示。
+pub fn compute_range_stats(
+    db_path: &str,
+    start_date: &str,
+    end_date: &str,
+    idle_threshold_ms: i64,
+    merge_window_ms: i64,
+    poll_ms: i64,
+) -> Result<serde_json::Value, String> {
+    use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+
+    let start = NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    if end < start {
+        return Err("end date is before start date".to_string());
+    }
+
+    let now = Local::now();
+    let today = now.date_naive();
+    let now_ts = now.timestamp_millis();
+
+    let mut total_ms: i64 = 0;
+    let mut off_ms: i64 = 0;
+    let mut idle_ms: i64 = 0;
+    let mut active_ms: i64 = 0;
+    let mut app_map: HashMap<String, i64> = HashMap::new();
+
+    let mut cur = start;
+    while cur <= end {
+        // 未来日期不参与统计
+        if cur > today {
+            break;
+        }
+        let date = cur.format("%Y-%m-%d").to_string();
+        let day_start = Local
+            .with_ymd_and_hms(cur.year(), cur.month(), cur.day(), 0, 0, 0)
+            .single()
+            .ok_or_else(|| format!("invalid date: {}", date))?
+            .timestamp_millis();
+        let day_end_ts = day_start + 86_400_000;
+        let is_today = cur == today;
+        // 当天截断到当前时刻，历史日期统计整天
+        let effective_end = if is_today { now_ts.min(day_end_ts) } else { day_end_ts };
+        if effective_end <= day_start {
+            cur += Duration::days(1);
+            continue;
+        }
+        total_ms += effective_end - day_start;
+
+        if let Ok(tl) = compute_timeline(
+            db_path, &date, idle_threshold_ms, merge_window_ms,
+            if is_today { Some(effective_end) } else { None },
+        ) {
+            for seg in tl {
+                let dur = seg["duration"].as_i64().unwrap_or(0);
+                match seg["type"].as_str().unwrap_or("") {
+                    "off" => off_ms += dur,
+                    "idle" => idle_ms += dur,
+                    "active" => active_ms += dur,
+                    _ => {}
+                }
+            }
+        }
+
+        if let Ok(apps) = compute_app_segments(
+            db_path, &date, idle_threshold_ms, merge_window_ms, poll_ms,
+        ) {
+            for app in apps {
+                if let (Some(path), Some(dur)) = (app["appPath"].as_str(), app["duration"].as_i64()) {
+                    *app_map.entry(path.to_string()).or_insert(0) += dur;
+                }
+            }
+        }
+
+        cur += Duration::days(1);
+    }
+
+    let run_ms = (total_ms - off_ms).max(0);
+    let app_total: i64 = app_map.values().sum();
+    let mut apps: Vec<serde_json::Value> = app_map.into_iter()
+        .map(|(path, dur)| {
+            let percent = if app_total > 0 {
+                ((dur as f64) * 1000.0 / (app_total as f64)).round() / 10.0
+            } else {
+                0.0
+            };
+            serde_json::json!({
+                "appPath": path,
+                "duration": dur,
+                "percent": percent,
+            })
+        })
+        .collect();
+    apps.sort_by(|a, b| {
+        b["duration"].as_i64().unwrap_or(0).cmp(&a["duration"].as_i64().unwrap_or(0))
+    });
+
+    Ok(serde_json::json!({
+        "start": start_date,
+        "end": end_date,
+        "totalMs": total_ms,
+        "offMs": off_ms,
+        "runMs": run_ms,
+        "idleMs": idle_ms,
+        "activeMs": active_ms,
+        "appTotalMs": app_total,
+        "apps": apps,
+    }))
+}
+
 
