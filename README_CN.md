@@ -19,11 +19,12 @@
 13. 支持历史应用时长统计和每日使用时长和应用数量趋势分析
 14. 支持通过Web页面实时查看按键信息，方法：设置->按键界面->Web按键显示，从而可以支持OBS(Open Broadcaster Software)中独立显示按键，也可关闭桌面按键显示只在web中显示。
 15. 支持根据键位(可自定义)分析各个手指的使用率
-16. 参考Manic Time 增加时间线功能
+16. 参考Manic Time 增加时间线功能，可以看到每天的活跃状态和应用时间分布
+17. 根据时间线，精确统计一段时间内时间的分配，用旭日图展示
 
 ## 系统要求
 
-1. Windows 64 位系统，推荐 Windows10 或 Windows11 或 MacOS 12 Monterey（x86_64 /aarch64）及以上
+1. Windows 64 位系统或MacOS：推荐 Windows10 或 Windows11 或 MacOS 12 Monterey（x86_64 /aarch64）及以上
 2. 有现代浏览器（Edge/Chrome/FireFox/Safari 等）
 
 ## 使用方法
@@ -126,6 +127,15 @@
 ![appStat](screenshot/appStat.png)
 
 ![appHistory](screenshot/appHistory.png)
+
+每天时间线统计
+
+![image-2](screenshot/timeline.png)  
+
+
+一段时间内总时间分析
+
+![image](screenshot/sun.png)
 
 ## 技术架构
 

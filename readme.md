@@ -20,11 +20,13 @@
 14. Supports real-time viewing of key information via the web interface. Method: Settings → Popup UI → Web Key Display, it can support the independent display of keys in OBS (Open Broadcaster Software), and can also turn off the desktop key display to show them only in the web.
 15. Supports analyzing the usage rate of each finger based on key mapping (customizable).
 16. Refer to Manic Time and add a timeline function
+16. Refer to Manic Time to add a timeline function, which allows you to view daily activity status and application time distribution. 
+17. Based on the timeline, accurately calculate the allocation of time within a certain period and display it using a sunrise chart
 
 
 ## System Requirements
 
-1. Windows 64-bit system, Windows10 , Windows11 or MacOS 12 Monterey（x86_64 /aarch64）及以上 is recommended
+1. Windows 64-bit system or MacOS : Windows10 , Windows11 or MacOS 12 Monterey（x86_64 /aarch64）及以上 is recommended
 2. Have a modern browser (Edge/Chrome/FireFox/Safari, etc.)
 
 ## How to use
@@ -131,6 +133,16 @@ Here is an example of FreeFileSync synchronization FTP
 ![appStat](screenshot/appStat.png)
 
 ![appHistory](screenshot/appHistory.png)
+
+Daily timeline statistics
+
+
+![image-2](screenshot/timeline.png)  
+
+
+Analysis of total time over a period of time
+
+![image](screenshot/sun.png)
 
 ## Technical Architecture
 
