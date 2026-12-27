@@ -172,6 +172,7 @@ echarts.use([
 // prettier-ignore
 let hashTxtData = {}; // 按键上显示的内容
 let hashOriData = {}; // 原始定义的内容，提示框上显示
+let hashPercentData = {}; // 每个按键的占比（相同按键跨位置归并后计算）
 let historyData = []
 let keyData = [];
 let appNameListMap = {};
@@ -223,9 +224,8 @@ var option = {
           let dataCon = p.data;
           let key = dataCon[0] + ',' + dataCon[1]
           let count = dataCon[2];
-          let percent = totalKeyCount > 0 && typeof count === 'number'
-            ? (count / totalKeyCount * 100).toFixed(2)
-            : '0.0';
+          // 占比在 showHash 中按「归并后的按键」统一计算，避免同一按键多位置重复计入
+          let percent = hashPercentData[key] ?? '0.00';
           let txtCon = hashOriData[key] + '<hr> ' + count + ', ' + percent + '%';
           return txtCon;
         }
@@ -379,6 +379,7 @@ export default defineComponent({
     // reset
     hashTxtData = {}; // 按键上显示的内容
     hashOriData = {}; // 原始定义的内容，提示框上显示
+    hashPercentData = {}; // 每个按键的占比（相同按键跨位置归并后计算）
     historyData = []
 
     const contentText = computed(() => { setLangContent(content[props.lang]); return content[props.lang] })
@@ -560,7 +561,9 @@ export default defineComponent({
         , store.data.dataSetting.mergeAppName ? appNameListMap : null);
       // 剩余按键信息
       let leftKey = [...allKey]  // 变量存储剩余的匹配清单，后续改变
-      option.series[0].data = keyData.map(function (item) {
+      // 每个单元格实际匹配的按键集合标识：用于把「相同按键出现在不同位置」归并成一个按键统计
+      let cellKeyIds: string[] = []
+      let cellData = keyData.map(function (item) {
         let val: string | number = 0, key: string, keyMap;
         keyMap = item[3]
         if (item[2] == null) {
@@ -568,6 +571,13 @@ export default defineComponent({
         } else {
           key = item[2].toString()  // 界面显示的
           val = getKeyVal(key, keyMap, keyStatHash, leftKey/**in , out */) // 修改 leftKey 值
+        }
+        // 归并标识：keyMap 里的多个键按排序去重拼接，相同按键（含多位置重复定义）得到同一标识
+        if (item[2] == null) {
+          cellKeyIds.push('')
+        } else {
+          let ids = keyMap != null ? String(keyMap).split(' ').filter(k => k !== '') : [key]
+          cellKeyIds.push(Array.from(new Set(ids)).sort().join('\u0000'))
         }
         // 用于产生显示在界面的文字内容
         let strKeyMap = '' // 配置了匹配键的
@@ -580,8 +590,24 @@ export default defineComponent({
         }
         return [item[0], item[1], val];
       });
-      // 计算键盘显示中所有按键的次数总和（用于 tooltip 百分比）
-      totalKeyCount = keyArr.reduce((a, b) => a + b, 0);
+      option.series[0].data = cellData
+      // 相同按键（不同位置）合并归一：总次数按「去重后的按键 id」统计，同一按键只计一次
+      let matchedIds = new Set<string>()
+      cellData.forEach(function (cell: any, i: number) {
+        if (typeof cell[2] !== 'number') return
+        cellKeyIds[i].split('\u0000').forEach(function (id) {
+          if (id !== '') matchedIds.add(id)
+        })
+      })
+      totalKeyCount = 0
+      matchedIds.forEach(function (id: string) {
+        totalKeyCount += Number(keyStatHash[id] ?? 0)
+      })
+      cellData.forEach(function (cell: any) {
+        hashPercentData[cell[0] + ',' + cell[1]] = (totalKeyCount > 0 && typeof cell[2] === 'number')
+          ? (cell[2] / totalKeyCount * 100).toFixed(2)
+          : '0.00'
+      })
       if (keyArr.length > 5) {
         let arr = keyArr.sort((a, b) => b - a)
         option.visualMap.max = Math.max(arr[3], 10) // 第4个
