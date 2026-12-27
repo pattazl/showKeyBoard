@@ -17,7 +17,7 @@
         <span>{{ dateLabel }}</span>
         <n-button size="small" @click="shiftDate(-1)">◀</n-button>
         <n-date-picker v-model:value="curDate" type="date" size="small"
-          :default-value="defaultDate" :hide-absolute-panel="false" />
+          :default-value="defaultDate" :hide-absolute-panel="false" :is-date-disabled="disableDay" />
         <n-button size="small" @click="shiftDate(1)">▶</n-button>
         <n-button size="small" @click="shiftDate(0)">{{ txt.today }}</n-button>
         <span style="margin-left: 20px;">{{ contentText.intro209 }}</span>
@@ -341,6 +341,8 @@ export default defineComponent({
 
     // === 状态 ===
     const curDate = ref<number>(Date.now());
+    // 有 timeline 数据的所有日期：选择器中无数据的日期置灰禁用
+    const timelineDates = ref<string[]>([]);
     const idleMinutes = ref<number>(3);
     const timeline = ref<any[]>([]);
     const appSegments = ref<any[]>([]);
@@ -403,6 +405,21 @@ export default defineComponent({
     function shiftDate(dir: number) {
       if (dir === 0) curDate.value = Date.now();
       else curDate.value = dayjs(curDate.value).add(dir, 'day').valueOf();
+    }
+
+    // 拉取所有有 timeline 数据的日期（无数据的日期在选择器中禁用）
+    async function loadTimelineDates() {
+      try {
+        const r: any = await ajax('timelineDates', { db: selectedDb.value });
+        timelineDates.value = Array.isArray(r) ? r : [];
+      } catch (e) {
+        console.error('timelineDates error', e);
+        timelineDates.value = [];
+      }
+    }
+    // 日期选择器：没有 timeline 数据的日期禁用
+    function disableDay(ts: number) {
+      return !timelineDates.value.includes(dayjs(ts).format('YYYY-MM-DD'));
     }
 
     const typeColor: Record<string, string | string[]> = {
@@ -788,6 +805,7 @@ export default defineComponent({
       setDbSel(v);
       refresh();
       refreshRange();
+      loadTimelineDates();
     }
 
     function deleteData() {
@@ -802,7 +820,7 @@ export default defineComponent({
         onPositiveClick: async () => {
           try {
             const r = await ajax('deleteTimeline', { date: dateStr.value, db: selectedDb.value });
-            if (r && r.ok) { message.success(t.delSuccess.replace('{n}', String(r.deleted ?? 0))); await refresh(); }
+            if (r && r.ok) { message.success(t.delSuccess.replace('{n}', String(r.deleted ?? 0))); await refresh(); loadTimelineDates(); }
             else message.error(t.delFail.replace('{msg}', (r && r.msg) || 'unknown'));
           } catch (e: any) { message.error(t.delFail.replace('{msg}', e?.message || 'error')); }
         },
@@ -917,6 +935,10 @@ export default defineComponent({
     const rangeStats = ref<any>(emptyRange());
     // 旭日图当前钻取路径（节点 id），用于下方层级导航
     const sunPath = ref<string[]>(['total']);
+    // 已加载的应用逐日使用时长（appPath → [{date, duration}]），点击应用后按日期展开
+    const appDaily = ref<Record<string, { date: string; duration: number }[]>>({});
+    // 正在拉取逐日数据的应用（防止重复点击并发请求）
+    const dailyLoadingPath = ref<string>('');
     let rangeRefreshing = false;
 
     // 日期选择限制：不能选择未来日期，结束日期不能早于开始日期
@@ -952,15 +974,29 @@ export default defineComponent({
       { title: txt.value.tablePercent, key: 'percentText', width: 100, sorter: (a: any, b: any) => a.percent - b.percent },
     ]);
 
-    // 旭日图数据：总共时间 → 关机/开机 → 空闲/活跃 → 各应用
+    // 旭日图数据：总共时间 → 关机/开机 → 空闲/活跃 → 各应用 →（展开后）各日期
     const rangeTree = computed<any>(() => {
       const s = rangeStats.value;
-      const appNodes = rangeApps.value.map((a, i) => ({
-        id: 'app-' + i,
-        name: a.appName,
-        value: a.duration,
-        itemStyle: { color: appColorPalette[i % appColorPalette.length] },
-      }));
+      const appNodes = rangeApps.value.map((a, i) => {
+        const color = appColorPalette[i % appColorPalette.length];
+        const daily = appDaily.value[a.appPath] || [];
+        return {
+          id: 'app-' + i,
+          name: a.appName,
+          value: a.duration,
+          appPath: a.appPath,
+          itemStyle: { color },
+          // 已加载逐日数据的应用，挂上「各日期」子层，实现点击应用后按日期展开
+          ...(daily.length > 0 ? {
+            children: daily.map(d => ({
+              id: 'day-' + i + '-' + d.date,
+              name: d.date,
+              value: d.duration,
+              itemStyle: { color },
+            })),
+          } : {}),
+        };
+      });
       return {
         id: 'total',
         name: txt.value.totalTime,
@@ -988,35 +1024,39 @@ export default defineComponent({
       };
     });
 
-    function sunNodeName(id: string) {
-      const t = txt.value;
-      switch (id) {
-        case 'total': return t.totalTime;
-        case 'off': return t.totalOff;
-        case 'run': return t.totalRun;
-        case 'idle': return t.idleTime;
-        case 'active': return t.activeTime;
-        case 'apps': return t.rangeAppTitle;
-        default: {
-          const idx = Number(id.replace('app-', ''));
-          return rangeApps.value[idx]?.appName ?? id;
-        }
+    // 在旭日树中按 id 查找节点（含应用展开后的日期节点）
+    function findNode(node: any, id: string): any {
+      if (!node) return null;
+      if (node.id === id) return node;
+      for (const child of node.children || []) {
+        const hit = findNode(child, id);
+        if (hit) return hit;
       }
+      return null;
+    }
+
+    // 节点 id → 从根到该节点的层级路径
+    function findNodePath(node: any, id: string, trail: string[] = []): string[] | null {
+      if (!node) return null;
+      const cur = [...trail, node.id];
+      if (node.id === id) return cur;
+      for (const child of node.children || []) {
+        const hit = findNodePath(child, id, cur);
+        if (hit) return hit;
+      }
+      return null;
+    }
+
+    function sunNodeName(id: string) {
+      return findNode(rangeTree.value, id)?.name ?? id;
     }
     const sunPathView = computed(() => sunPath.value.map(id => ({ id, name: sunNodeName(id) })));
-
-    // 节点 id → 层级路径（树结构固定，直接推导）
-    function nodePath(id: string): string[] {
-      if (id === 'total') return ['total'];
-      if (id === 'off' || id === 'run') return ['total', id];
-      if (id === 'idle' || id === 'active') return ['total', 'run', id];
-      if (id.startsWith('app-')) return ['total', 'run', 'active', id];
-      return ['total'];
-    }
 
     function renderSun() {
       if (!sunRef.value) return;
       if (!sunChart) sunChart = echarts.init(sunRef.value, store.myTheme === 'dark' ? 'dark' : undefined);
+      // 是否有应用已展开逐日数据：决定环数与各环半径分配
+      const hasDaily = Object.values(appDaily.value).some(v => (v || []).length > 0);
       const option: any = {
         tooltip: {
           trigger: 'item',
@@ -1049,7 +1089,46 @@ export default defineComponent({
           },
           // 每层单独设置标签，避免内圈文字沿半径方向溢出互相叠压。
           // 注意 sunburst 的 levels[0] 对应内部虚拟根，真实数据从 levels[1] 开始。
-          levels: [
+          // 当有应用展开出「各日期」子层时，环数由 4 变 5，需重新分配半径以容纳新的最外圈。
+          levels: hasDaily ? [
+            // levels[0]：内部虚拟根（不可见），与第一层保持一致
+            { r0: '0%', r: '10%', label: { show: false } },
+            // 总共时间：环太窄，只靠 tooltip 展示名称与时长
+            { r0: '0%', r: '10%', label: { show: false } },
+            // 总关机时间 / 总开机时间
+            {
+              r0: '10%', r: '24%',
+              label: {
+                position: 'inside', rotate: 0, fontSize: 11,
+                formatter: (p: any) => `${p.name}\n${formatDuration(p.value || 0)}`,
+              },
+            },
+            // 空闲时间 / 活跃时间（角度过小的扇区隐藏标签，限制文字宽度防止溢出）
+            {
+              r0: '24%', r: '40%',
+              label: {
+                position: 'inside', rotate: 0, fontSize: 11, minAngle: 15,
+                width: 90, overflow: 'truncate',
+                formatter: (p: any) => `${p.name}\n${formatDuration(p.value || 0)}`,
+              },
+            },
+            // 各应用
+            {
+              r0: '40%', r: '65%',
+              label: {
+                position: 'inside', rotate: 'radial', fontSize: 11, minAngle: 10,
+                overflow: 'truncate', formatter: (p: any) => p.name,
+              },
+            },
+            // 各日期（点击应用后展开）：标签显示 MM-DD，完整日期见 tooltip
+            {
+              r0: '65%', r: '90%',
+              label: {
+                position: 'inside', rotate: 'radial', fontSize: 10, minAngle: 8,
+                overflow: 'truncate', formatter: (p: any) => String(p.name || '').slice(5),
+              },
+            },
+          ] : [
             // levels[0]：内部虚拟根（不可见），与第一层保持一致
             {
               r0: '0%', r: '16%',
@@ -1091,14 +1170,58 @@ export default defineComponent({
       sunChart.setOption(option, true);
       sunChart.off('click');
       sunChart.on('click', (p: any) => {
-        const id = p?.data?.id;
-        if (typeof id === 'string') drillTo(id);
+        const data = p?.data;
+        const id = data?.id;
+        if (typeof id !== 'string') return;
+        // 点击应用：首次点击先按日期维度拉取该应用使用时长，再展开出「各日期」外环
+        if (id.startsWith('app-') && typeof data.appPath === 'string' && !appDaily.value[data.appPath]) {
+          loadAppDaily(data.appPath, id);
+          return;
+        }
+        drillTo(id);
       });
+    }
+
+    // 按当前选择的日期范围，拉取某个应用逐日的使用时长，并展开到该应用节点
+    async function loadAppDaily(appPath: string, appId: string) {
+      if (dailyLoadingPath.value) return;
+      dailyLoadingPath.value = appPath;
+      try {
+        let s = dayjs(rangeStart.value).format('YYYY-MM-DD');
+        let e = dayjs(rangeEnd.value).format('YYYY-MM-DD');
+        if (s > e) { const t = s; s = e; e = t; }
+        const r: any = await ajax('appDailyStats', {
+          start: s, end: e,
+          appPath,
+          idleThresholdMs: Math.round(idleMinutes.value * 60_000),
+          db: selectedDb.value,
+        });
+        if (r && r.ok === false) {
+          message.error(txt.value.rangeFail + (r.msg || ''));
+          return;
+        }
+        appDaily.value = { ...appDaily.value, [appPath]: Array.isArray(r?.days) ? r.days : [] };
+        if (!appDaily.value[appPath].length) {
+          message.warning(txt.value.rangeEmpty);
+          return;
+        }
+        await nextTick();
+        renderSun();
+        const path = findNodePath(rangeTree.value, appId);
+        if (path) sunPath.value = path;
+        sunChart?.dispatchAction({ type: 'sunburstRootToNode', targetNodeId: appId });
+      } catch (e: any) {
+        console.error('appDailyStats error', e);
+        message.error(txt.value.rangeFail + (e?.message || 'error'));
+      } finally {
+        dailyLoadingPath.value = '';
+      }
     }
 
     // 钻取到指定层级，并同步下方层级导航
     function drillTo(id: string) {
-      const path = nodePath(id);
+      const path = findNodePath(rangeTree.value, id);
+      if (!path) return;
       if (path.join('/') === sunPath.value.join('/')) return;
       sunPath.value = path;
       sunChart?.dispatchAction({ type: 'sunburstRootToNode', targetNodeId: id });
@@ -1108,6 +1231,8 @@ export default defineComponent({
       if (rangeRefreshing) return;
       rangeRefreshing = true;
       rangeLoading.value = true;
+      // 日期范围变化后，之前按日期展开的应用数据已失效，清空重来
+      appDaily.value = {};
       try {
         let s = dayjs(rangeStart.value).format('YYYY-MM-DD');
         let e = dayjs(rangeEnd.value).format('YYYY-MM-DD');
@@ -1159,6 +1284,7 @@ export default defineComponent({
     onMounted(() => {
       refresh();
       refreshRange();
+      loadTimelineDates();
       // 异步加载可选数据源（默认本地 ''），单选，不做多源合并
       (async () => {
         try {
@@ -1198,6 +1324,7 @@ export default defineComponent({
       dateLabel, dateStr, timelineTitle, activeSegments, isToday,
       runTotalMs, activeTotalMs, idleTotalMs, offTotalMs,
       shiftDate, refresh, deleteData, formatTime, formatDuration,
+      disableDay,
       getSegmentApps, appColumns, expandedNames, chartTotalHeight,
       allActiveApps,
       selectedDb, dbsOption, onDbChange, renderDbOption,

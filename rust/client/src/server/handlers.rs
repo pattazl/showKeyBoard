@@ -1355,6 +1355,85 @@ pub async fn range_stats(
     }
 }
 
+/// POST /timelineDates — 返回所有存在 timeline 数据（system_event）的日期，新→旧
+/// Body: { db?: '' }
+pub async fn timeline_dates(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
+        return Json(serde_json::json!([]));
+    }
+
+    match db::get_system_event_dates(&db_path) {
+        Ok(dates) => Json(serde_json::Value::Array(
+            dates.into_iter().map(serde_json::Value::String).collect(),
+        )),
+        Err(e) => {
+            info!("timelineDates query error: {}", e);
+            Json(serde_json::json!([]))
+        }
+    }
+}
+
+/// POST /appDailyStats — 某个 App 在日期区间内每天的使用时长（旭日图按日期展开）
+/// Body: { start: 'YYYY-MM-DD', end: 'YYYY-MM-DD', appPath, idleThresholdMs?: 180000, db?: '' }
+pub async fn app_daily_stats(
+    State(state): State<AppState>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    let start = body.as_ref()
+        .and_then(|b| b.get("start"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let end = body.as_ref()
+        .and_then(|b| b.get("end"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let app_path = body.as_ref()
+        .and_then(|b| b.get("appPath"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let db_name = body.as_ref()
+        .and_then(|b| b.get("db"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    if start.is_empty() || end.is_empty() || end < start || app_path.is_empty() {
+        return Json(serde_json::json!({"ok": false, "msg": "invalid params"}));
+    }
+
+    let (default_db_path, data_dir) = {
+        let state_guard = state.read().await;
+        (state_guard.db_path.clone(), state_guard.data_dir.clone())
+    };
+    let db_path = resolve_minute_db(&db_name, &default_db_path, &data_dir);
+    if db_path.is_empty() {
+        return Json(serde_json::json!({"ok": false, "msg": "db not found"}));
+    }
+
+    let idle_ms = resolve_idle_ms(body.as_deref(), &db_path);
+    let (merge_window_ms, poll_ms) = resolve_timeline_windows(&state).await;
+
+    match db::compute_app_daily_stats(&db_path, start, end, app_path, idle_ms, merge_window_ms, poll_ms) {
+        Ok(days) => Json(serde_json::json!({"ok": true, "days": days})),
+        Err(e) => {
+            info!("appDailyStats query error: {}", e);
+            Json(serde_json::json!({"ok": false, "msg": e}))
+        }
+    }
+}
+
 /// POST /systemEvents — 按日期查询原始 system_event 列表（调试用）
 /// Body: { date, evt?: 'boot'|'shutdown'|'input'|'idle_start' }
 pub async fn system_events(

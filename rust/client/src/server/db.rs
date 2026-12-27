@@ -2157,4 +2157,53 @@ pub fn compute_range_stats(
     }))
 }
 
+/// 统计日期区间 [start_date, end_date] 内某个 App 每天的使用时长。
+/// - 口径与 compute_range_stats 的 app 时长一致：只累计 active 段内该 App 的时长；
+/// - 未来日期不参与统计；
+/// - 只返回有时长（> 0）的日期，按日期升序，便于前端旭日图按日期展开。
+pub fn compute_app_daily_stats(
+    db_path: &str,
+    start_date: &str,
+    end_date: &str,
+    app_path: &str,
+    idle_threshold_ms: i64,
+    merge_window_ms: i64,
+    poll_ms: i64,
+) -> Result<Vec<serde_json::Value>, String> {
+    use chrono::{Duration, Local, NaiveDate};
+
+    let start = NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    if end < start {
+        return Err("end date is before start date".to_string());
+    }
+    let today = Local::now().date_naive();
+
+    let mut days: Vec<serde_json::Value> = Vec::new();
+    let mut cur = start;
+    while cur <= end {
+        // 未来日期不参与统计
+        if cur > today {
+            break;
+        }
+        let date = cur.format("%Y-%m-%d").to_string();
+        let mut dur: i64 = 0;
+        if let Ok(apps) = compute_app_segments(db_path, &date, idle_threshold_ms, merge_window_ms, poll_ms) {
+            for app in apps {
+                if app["appPath"].as_str() == Some(app_path) {
+                    dur += app["duration"].as_i64().unwrap_or(0);
+                }
+            }
+        }
+        if dur > 0 {
+            days.push(serde_json::json!({ "date": date, "duration": dur }));
+        }
+        cur += Duration::days(1);
+    }
+
+    Ok(days)
+}
+
 
