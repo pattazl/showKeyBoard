@@ -95,6 +95,8 @@ pub struct UiManager {
     /// 待确认的新显示器布局：显示配置切换会连续产生多次变化，
     /// 同一布局连续两次检测到才重建窗口，避免切换过程中反复销毁/创建原生窗口
     pending_mons: Option<Vec<crate::winutil::Rect>>,
+    /// 上次用系统权威键状态校正按下位图的时间（Windows）
+    last_key_sync: Instant,
 }
 
 impl UiManager {
@@ -119,6 +121,7 @@ impl UiManager {
             ws_last_tick: None,
             last_monitor_check: Instant::now(),
             pending_mons: None,
+            last_key_sync: Instant::now(),
         }
     }
 
@@ -657,6 +660,17 @@ impl UiManager {
             }
             return;
         }
+        // 示意图状态以系统按键状态为准：按下位图只保证「按下」事件到达（监控依赖它），
+        // 「抬起」可能与按下不成对（VK 不一致、被更前面的钩子吞掉、注入事件只发 down），
+        // 不成对的位会让键盘示意图卡在「按下」不消失，这里每次刷新显示前先校正
+        #[cfg(windows)]
+        {
+            let now = Instant::now();
+            if now.duration_since(self.last_key_sync) >= Duration::from_millis(100) {
+                self.last_key_sync = now;
+                crate::input::refresh_key_state();
+            }
+        }
         // 按键浮窗都因 guiLife 淡出后：示意图保持原位、不随之消失（仅在有浮窗时更新几何）
         let anchor = self.overlays.last().map(|o| (o.x, o.y, o.w, o.h));
         if let Some((ax, ay, aw, ah)) = anchor {
@@ -710,9 +724,15 @@ impl UiManager {
             win.comp.show();
             win.visible = true;
         }
-        // 按下显示、释放消失：状态只由键鼠按下决定，不受 guiLife 淡出影响
-        win.comp
-            .set_press_state(crate::input::any_mouse_down(), crate::input::any_key_down());
+        // 按下显示、释放消失：状态只由键鼠按下决定，不受 guiLife 淡出影响。
+        // 状态变化时重新置顶：其他 topmost 应用激活后会插到 topmost 层顶部，
+        // 不重新置顶就会出现「按键浮窗可见、状态示意图被盖住」。
+        if win.comp.set_press_state(
+            crate::input::any_mouse_down(),
+            crate::input::any_key_down(),
+        ) {
+            win.comp.set_topmost();
+        }
     }
 
     /// ShowCtrlState：控制键状态窗

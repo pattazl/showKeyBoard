@@ -542,8 +542,8 @@ impl PopupWindow {
         }
     }
 
-    /// 更新鼠标/键盘按下状态（状态未变化时不重绘）
-    pub fn set_press_state(&self, mouse: bool, key: bool) {
+    /// 更新鼠标/键盘按下状态，返回状态是否发生变化（未变化时不重绘）
+    pub fn set_press_state(&self, mouse: bool, key: bool) -> bool {
         let want = PressState { mouse, key };
         let changed = VIEW_STATES.with(|m| {
             m.borrow()
@@ -552,13 +552,14 @@ impl PopupWindow {
                 .unwrap_or(false)
         });
         if !changed {
-            return;
+            return false;
         }
         self.update(|st| {
             if st.press.is_some() {
                 st.press = Some(want);
             }
         });
+        true
     }
 
     pub fn set_corner_radius(&self, r: f32) {
@@ -605,6 +606,14 @@ impl PopupWindow {
     pub fn show(&self) {
         unsafe {
             let _: () = msg_send![self.win, orderFrontRegardless];
+        }
+    }
+
+    /// 重新声明置顶层级（与按键浮窗一致），供状态刷新时调用。
+    /// 不调用 orderFrontRegardless：隐藏状态下重新排序会把窗口显示出来。
+    pub fn set_topmost(&self) {
+        unsafe {
+            let _: () = msg_send![self.win, setLevel: NS_WINDOW_LEVEL_STATUS];
         }
     }
 

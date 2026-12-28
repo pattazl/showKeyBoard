@@ -14,7 +14,8 @@ use crossbeam_channel::{bounded, Receiver, Sender};
 
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WAIT_TIMEOUT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, VkKeyScanW, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, VkKeyScanW, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
+    MOD_WIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, PM_REMOVE,
@@ -87,6 +88,40 @@ pub(crate) fn any_key_down() -> bool {
 /// 当前是否有鼠标按键处于按下状态
 pub(crate) fn any_mouse_down() -> bool {
     MOUSE_DOWN_BITS.load(Ordering::Relaxed) != 0
+}
+
+/// 用系统权威键状态校正按下位图。
+/// 位图由钩子事件推导，只保证「按下」事件一定到达（监控/按键显示只依赖它），
+/// 而「抬起」事件可能与按下不成对：同一物理键按下/抬起上报的 VK 不一致
+/// （输入法的 KANA/KANJI、部分 OEM 键、AltGr 组合），抬起被钩子链更前面的
+/// 其他程序钩子吞掉，输入法/宏工具注入的事件只发 down 不发 up 等。
+/// 不成对的位会一直停在「按下」，键盘示意图随之无法隐藏，这里把系统已判定
+/// 抬起的位清掉，使示意图状态始终与真实按键状态一致。
+pub(crate) fn refresh_key_state() {
+    for (idx, word) in KEY_DOWN_BITS.iter().enumerate() {
+        let mut bits = word.load(Ordering::Relaxed);
+        while bits != 0 {
+            let mut live = 0u64;
+            let mut rest = bits;
+            while rest != 0 {
+                let bit = rest.trailing_zeros();
+                rest &= rest - 1;
+                let vk = (idx as u32) * 64 + bit;
+                // GetAsyncKeyState 最高位为 1 表示该键当前物理按下
+                if unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0 {
+                    live |= 1u64 << bit;
+                }
+            }
+            if live == bits {
+                break;
+            }
+            // 钩子线程可能同时更新位图：CAS 失败时按最新值重新校正
+            match word.compare_exchange(bits, live, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(cur) => bits = cur,
+            }
+        }
+    }
 }
 
 /// 钩子上下文（回调只能拿到全局，因此使用静态）

@@ -247,14 +247,14 @@ impl PopupWindow {
         self.invalidate();
     }
 
-    /// 更新鼠标/键盘按下状态（状态未变化时不重绘）
-    pub fn set_press_state(&self, mouse: bool, key: bool) {
+    /// 更新鼠标/键盘按下状态，返回状态是否发生变化（未变化时不重绘）
+    pub fn set_press_state(&self, mouse: bool, key: bool) -> bool {
         let want = PressState { mouse, key };
         let changed = self
             .with_state_ret(|st| st.press.map(|p| p != want).unwrap_or(false))
             .unwrap_or(false);
         if !changed {
-            return;
+            return false;
         }
         self.with_state(|st| {
             if st.press.is_some() {
@@ -262,6 +262,7 @@ impl PopupWindow {
             }
         });
         self.invalidate();
+        true
     }
 
     pub fn set_position(&self, x: i32, y: i32) {
@@ -319,10 +320,14 @@ impl PopupWindow {
         }
     }
 
-    pub fn show(&self) {
+    /// 重新声明置顶。同为 topmost 的其他应用（播放器、监控面板等）激活后会插入
+    /// topmost 层顶部，把本窗口压到它下面，只有重新置顶才能再回到最前，
+    /// 与按键浮窗「每次显示都重新置顶」的行为保持一致。
+    pub fn set_topmost(&self) {
+        if self.hwnd.is_null() {
+            return;
+        }
         unsafe {
-            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            // 每次显示都重新置顶：休眠唤醒后 Z-order 可能被系统重置
             SetWindowPos(
                 self.hwnd,
                 HWND_TOPMOST,
@@ -333,6 +338,14 @@ impl PopupWindow {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
         }
+    }
+
+    pub fn show(&self) {
+        unsafe {
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        // 每次显示都重新置顶：休眠唤醒后 Z-order 可能被系统重置
+        self.set_topmost();
         self.invalidate();
     }
 
