@@ -820,6 +820,12 @@ pub fn key_down(vk: i32) -> bool {
     KEY_DOWN[vk as usize].load(Ordering::Relaxed)
 }
 
+/// 当前是否有按键处于按下状态（供 GUI「按下/释放状态显示」使用，
+/// 与按键显示/统计过滤无关）
+pub fn any_key_down() -> bool {
+    KEY_DOWN.iter().any(|slot| slot.load(Ordering::Relaxed))
+}
+
 static CAPS_TOGGLE: AtomicI8 = AtomicI8::new(-1);
 static NUM_TOGGLE: AtomicI8 = AtomicI8::new(-1);
 static SCROLL_TOGGLE: AtomicI8 = AtomicI8::new(-1);

@@ -6,7 +6,7 @@
 //! 钩子回调只做最轻量的工作（原子状态 + 入管道），不做字符串/配置/UI 处理，
 //! 由独立的消费线程完成显示与统计上报，避免拖慢系统输入（低级钩子超时会被系统摘除）。
 #![allow(dead_code)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +45,49 @@ const LLKHF_INJECTED: u32 = 0x10;
 const LLMHF_INJECTED: u32 = 0x1;
 const WM_HOTKEY: usize = 0x0312;
 const HOTKEY_ID: i32 = 0xB00B;
+
+// ===== 当前按下状态（供 GUI「按下/释放状态显示」使用，与按键显示/统计解耦）=====
+/// 键盘按下位图：256 个 VK，每 64 个一组
+static KEY_DOWN_BITS: [AtomicU64; 4] = [
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+    AtomicU64::new(0),
+];
+/// 鼠标按下位图：bit0 左键 / bit1 右键 / bit2 中键 / bit3 X1 / bit4 X2
+static MOUSE_DOWN_BITS: AtomicU32 = AtomicU32::new(0);
+
+fn set_key_down(vk: u32, down: bool) {
+    let idx = (vk >> 6) as usize;
+    if idx >= KEY_DOWN_BITS.len() {
+        return;
+    }
+    let mask = 1u64 << (vk & 63);
+    if down {
+        KEY_DOWN_BITS[idx].fetch_or(mask, Ordering::Relaxed);
+    } else {
+        KEY_DOWN_BITS[idx].fetch_and(!mask, Ordering::Relaxed);
+    }
+}
+
+fn set_mouse_down(bit: u32, down: bool) {
+    let mask = 1u32 << bit;
+    if down {
+        MOUSE_DOWN_BITS.fetch_or(mask, Ordering::Relaxed);
+    } else {
+        MOUSE_DOWN_BITS.fetch_and(!mask, Ordering::Relaxed);
+    }
+}
+
+/// 当前是否有按键处于按下状态（物理状态，不受 skipRecord/skipShow 等显示过滤影响）
+pub(crate) fn any_key_down() -> bool {
+    KEY_DOWN_BITS.iter().any(|b| b.load(Ordering::Relaxed) != 0)
+}
+
+/// 当前是否有鼠标按键处于按下状态
+pub(crate) fn any_mouse_down() -> bool {
+    MOUSE_DOWN_BITS.load(Ordering::Relaxed) != 0
+}
 
 /// 钩子上下文（回调只能拿到全局，因此使用静态）
 struct HookCtx {
@@ -117,6 +160,9 @@ fn consume_events(shared: Arc<Shared>, rx: Receiver<HookEvent>) {
         };
         match ev {
             HookEvent::Key { vk, extended, injected, down } => {
+                // 先更新物理按下状态：示意图要如实反映键的按下/释放，
+                // 即使该键被 skipShow/skipRecord 等过滤掉也要有按下反馈
+                set_key_down(vk, down);
                 if down {
                     handle_key(&shared, vk, extended, injected);
                 } else {
@@ -124,6 +170,17 @@ fn consume_events(shared: Arc<Shared>, rx: Receiver<HookEvent>) {
                 }
             }
             HookEvent::Mouse { msg, data, injected } => {
+                match msg {
+                    WM_LBUTTONDOWN => set_mouse_down(0, true),
+                    WM_LBUTTONUP => set_mouse_down(0, false),
+                    WM_RBUTTONDOWN => set_mouse_down(1, true),
+                    WM_RBUTTONUP => set_mouse_down(1, false),
+                    WM_MBUTTONDOWN => set_mouse_down(2, true),
+                    WM_MBUTTONUP => set_mouse_down(2, false),
+                    WM_XBUTTONDOWN => set_mouse_down(if data == 2 { 4 } else { 3 }, true),
+                    WM_XBUTTONUP => set_mouse_down(if data == 2 { 4 } else { 3 }, false),
+                    _ => {}
+                }
                 if matches!(msg, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP) {
                     if let Some(ctx) = CTX.get() {
                         ctx.repeat_record.store(0, Ordering::Relaxed);

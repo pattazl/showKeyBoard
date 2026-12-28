@@ -58,6 +58,23 @@ struct ViewState {
     font_size: f32,
     font_weight: i32,
     corner: f32,
+    /// 按下/释放示意图模式：Some 时视图只画示意图（不画背景/文本）
+    press: Option<PressState>,
+    /// 示意图填充色（取 guiBgcolor）
+    press_color: Color,
+    /// 示意图边框色（取 guiBgcolor 的反色）
+    press_edge: Color,
+    /// 示意图尺寸基准（物理像素，绘制时按 scale 换算成 pt）
+    press_margin: i32,
+    /// 当前显示器缩放（物理像素 -> pt）
+    scale: f32,
+}
+
+/// 按下/释放状态示意图：椭圆表示鼠标，矩形表示键盘
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct PressState {
+    pub mouse: bool,
+    pub key: bool,
 }
 
 thread_local! {
@@ -220,6 +237,48 @@ extern "C" fn draw_rect(this: &mut Object, _cmd: Sel, _dirty: NSRect) {
     unsafe {
         let bounds: NSRect = msg_send![this, bounds];
         let key = (this as *mut Object) as usize;
+        // 按下/释放示意图：矩形=键盘、椭圆=鼠标，填充 guiBgcolor，1px 反色边框。
+        // 描边居中在路径上，各边内缩 0.5pt 避免被视图裁掉一半。
+        let press = VIEW_STATES.with(|m| {
+            m.borrow()
+                .get(&key)
+                .map(|s| (s.press, s.press_color, s.press_edge, s.press_margin, s.scale))
+        });
+        if let Some((Some(press), color, edge, margin, scale)) = press {
+            let sc = if scale > 0.0 { scale as f64 } else { 1.0 };
+            let m = margin as f64 / sc;
+            if m > 0.0 {
+                let mouse_w = (m * 4.5).max(1.0); // 鼠标形状宽度 = guiMargin * 4.5
+                let key_w = (m * 9.0).max(1.0);   // 键盘形状宽度 = guiMargin * 9
+                let sh = (m * 3.0).max(1.0);      // 高度 = guiMargin * 3
+                let gap = m * 2.0;                // 两个形状间距 = guiMargin * 2
+                // 填充不透明度交给窗口 alphaValue（guiOpacity）统一控制，避免二次衰减
+                let fill = ns_color(Color::from_argb_u8(255, color.r, color.g, color.b));
+                let stroke = ns_color(edge);
+                if press.mouse {
+                    let inner = NSSize::new((mouse_w - 1.0).max(1.0), (sh - 1.0).max(1.0));
+                    let r = NSRect::new(NSPoint::new(0.5, 0.5), inner);
+                    let path: id =
+                        msg_send![class!(NSBezierPath), bezierPathWithOvalInRect: r];
+                    let _: () = msg_send![fill, setFill];
+                    let _: () = msg_send![path, fill];
+                    let _: () = msg_send![stroke, setStroke];
+                    let _: () = msg_send![path, setLineWidth: 1.0f64];
+                    let _: () = msg_send![path, stroke];
+                }
+                if press.key {
+                    let inner = NSSize::new((key_w - 1.0).max(1.0), (sh - 1.0).max(1.0));
+                    let r = NSRect::new(NSPoint::new(mouse_w + gap + 0.5, 0.5), inner);
+                    let path: id = msg_send![class!(NSBezierPath), bezierPathWithRect: r];
+                    let _: () = msg_send![fill, setFill];
+                    let _: () = msg_send![path, fill];
+                    let _: () = msg_send![stroke, setStroke];
+                    let _: () = msg_send![path, setLineWidth: 1.0f64];
+                    let _: () = msg_send![path, stroke];
+                }
+            }
+            return;
+        }
         let state = VIEW_STATES.with(|m| {
             m.borrow().get(&key).map(|s| {
                 (
@@ -399,6 +458,11 @@ impl PopupWindow {
                         font_size: 20.0,
                         font_weight: 400,
                         corner: 0.0,
+                        press: None,
+                        press_color: Color::default(),
+                        press_edge: Color::default(),
+                        press_margin: 0,
+                        scale: 1.0,
                     },
                 );
             });
@@ -452,8 +516,50 @@ impl PopupWindow {
         self.update(|st| st.font_weight = weight);
     }
 
-    /// 原生 AppKit 坐标本身就是点（pt），Retina 由系统处理，这里无需缩放
-    pub fn set_scale(&self, _scale: f32) {}
+    /// 原生 AppKit 坐标本身就是点（pt），Retina 由系统处理；这里仅记录缩放，
+    /// 供「按下/释放示意图」把物理像素换算成 pt。
+    pub fn set_scale(&self, scale: f32) {
+        let s = if scale > 0.0 { scale } else { 1.0 };
+        self.update(|st| st.scale = s);
+    }
+
+    /// 切换为「按下/释放状态示意图」模式：视图只画形状，
+    /// 整体不透明度用 NSWindow.alphaValue 承载（对应 Windows 的 layered alpha）。
+    pub fn set_press_mode(&self, margin: i32, color: Color, opacity: u8) {
+        // 边框取 guiBgcolor 的反色，1px 实线
+        let edge = Color::from_argb_u8(255, 255 - color.r, 255 - color.g, 255 - color.b);
+        self.update(|st| {
+            st.press = Some(PressState::default());
+            st.press_color = color;
+            st.press_edge = edge;
+            st.press_margin = margin.max(0);
+            st.label.clear();
+            st.bg = Color::default();
+            st.show_edge = false;
+        });
+        unsafe {
+            let _: () = msg_send![self.win, setAlphaValue: (opacity as f64 / 255.0).clamp(0.0, 1.0)];
+        }
+    }
+
+    /// 更新鼠标/键盘按下状态（状态未变化时不重绘）
+    pub fn set_press_state(&self, mouse: bool, key: bool) {
+        let want = PressState { mouse, key };
+        let changed = VIEW_STATES.with(|m| {
+            m.borrow()
+                .get(&(self.view as usize))
+                .map(|st| st.press.map(|p| p != want).unwrap_or(false))
+                .unwrap_or(false)
+        });
+        if !changed {
+            return;
+        }
+        self.update(|st| {
+            if st.press.is_some() {
+                st.press = Some(want);
+            }
+        });
+    }
 
     pub fn set_corner_radius(&self, r: f32) {
         self.update(|st| st.corner = r.max(0.0));

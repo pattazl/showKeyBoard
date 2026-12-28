@@ -52,7 +52,7 @@ const boolArr = ['skipCtrlKey', 'recordMouseMove', 'needShowKey', 'needRecordKey
   'guiTrans', 'guiEdge', 'guiDpiscale', 'hideInWinPwd', 'mergeControl', 'fillDate', 'statProcInfo',
   'mergeAppName', 'activeAppShow', 'preAppNameEnable', 'allKeySwitch', 'needTraytip'
   , 'showKeyOnlyWeb', 'mergeChar', 'timelineRecordEnabled', 'timelineRespectPreventSleep',
-   'timelineMouseMoveActive','timelineMergeWindowStrict','timelineVirtualInput']
+   'timelineMouseMoveActive','timelineMergeWindowStrict','timelineVirtualInput','guiPressStateShow']
 // 转换字符串为数字或boolean
 function str2Type(hash, flag) {
   for (const k in hash) {

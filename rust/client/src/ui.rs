@@ -56,11 +56,23 @@ struct CtrlWin {
     cfg_gen: u64,
 }
 
+/// 按下/释放状态示意图窗（椭圆=鼠标、矩形=键盘）
+struct PressWin {
+    comp: nat::PopupWindow,
+    /// 上次应用的几何信息（x, y, w, h）：未变化时不重复调用 set_frame
+    frame: (i32, i32, u32, u32),
+    /// 上次应用的样式（guiMargin, guiBgcolor, guiOpacity）：变化时重新应用
+    style: (i32, (u8, u8, u8), u8),
+    /// 窗口当前是否可见（开关关闭时隐藏，重新打开需要再次 show）
+    visible: bool,
+}
+
 pub struct UiManager {
     shared: Arc<Shared>,
     rx: Receiver<String>,
     overlays: Vec<Overlay>,
     ctrl: Option<CtrlWin>,
+    press: Option<PressWin>,
     appwin: Option<CtrlWin>,
     keymap: KeyMapping,
     generation: u64,
@@ -93,6 +105,7 @@ impl UiManager {
             rx,
             overlays: Vec::new(),
             ctrl: None,
+            press: None,
             appwin: None,
             keymap,
             generation: 0,
@@ -458,6 +471,20 @@ impl UiManager {
             _ => {}
         }
 
+        // 启用「按下/释放状态显示」时，guiPosOffset 定位的是【示意图 + 间距 + 按键框】整块：
+        // 贴底（BL/BR）时按键框整体上提，贴顶（TL/TR）时整体下压，避免示意图被挤出屏幕
+        if ui.press_state_show {
+            let m = ((ui.gui_margin as f32) * size_k).round().max(0.0) as i32;
+            if m > 0 {
+                let reserve = m * 4; // 3m 示意图 + m 间距
+                if matches!(ui.gui_pos.as_str(), "BL" | "BR") {
+                    y -= reserve;
+                } else {
+                    y += reserve;
+                }
+            }
+        }
+
         // 细边框颜色跟文字色一致（web 版是 border:1px solid，取 currentColor），
         // 用背景色会与背景同色/被颜色键抠掉，表现就是 guiEdge 无效
         let edge_color = tc;
@@ -602,6 +629,90 @@ impl UiManager {
                 }
             }
         }
+    }
+
+    /// 按下/释放状态显示：在按键显示框上方（按键在屏幕顶部）或下方（在底部）画示意图
+    fn update_press_state(&mut self) {
+        // 每 20ms 调用：只取需要的标量，避免 clone 整个 UiParams
+        let (show, margin, bgcolor, opacity, pos_top, dpiscale, click_through) = {
+            let c = self.shared.cfg.read().unwrap();
+            let ui = &c.ui;
+            (
+                ui.press_state_show,
+                ui.gui_margin,
+                ui.gui_bgcolor,
+                ui.gui_opacity,
+                ui.gui_pos.starts_with('T'),
+                ui.gui_dpiscale,
+                ui.gui_trans,
+            )
+        };
+        // 开关关闭或间距为 0 时隐藏（示意图尺寸由 guiMargin 推导）
+        if !show || margin <= 0 {
+            if let Some(p) = &mut self.press {
+                if p.visible {
+                    p.comp.hide();
+                    p.visible = false;
+                }
+            }
+            return;
+        }
+        // 按键浮窗都因 guiLife 淡出后：示意图保持原位、不随之消失（仅在有浮窗时更新几何）
+        let anchor = self.overlays.last().map(|o| (o.x, o.y, o.w, o.h));
+        if let Some((ax, ay, aw, ah)) = anchor {
+            // 与按键浮窗同一单位约定：guiDpiscale=1 按物理像素，否则按逻辑像素随 DPI 放大。
+            // 这里统一换算成物理像素 m，窗口尺寸与 GDI 绘制都用同一个 m，避免两边各自乘
+            // scale 造成形状被裁剪（椭圆柱化、右侧矩形跑到窗口外）。
+            let scale = Self::scale_at_pos(ax + aw / 2, ay + ah / 2);
+            let k = if dpiscale { 1.0 } else { scale };
+            let m = ((margin as f32) * k).round().max(1.0) as i32;
+            let w = (m as f64 * 15.5).round() as u32; // 4.5m（鼠标）+ 2m（间距）+ 9m（键盘）
+            let h = (m * 3) as u32;
+            // 左边缘与按键显示框左侧对齐；顶部锚定画在框上方，底部锚定画在框下方
+            let x = ax;
+            let y = if pos_top { ay - h as i32 - m } else { ay + ah + m };
+
+            let opacity = opacity.clamp(0, 255) as u8;
+            if self.press.is_none() {
+                let Some(comp) = nat::PopupWindow::new(self.next_id) else {
+                    return;
+                };
+                self.next_id += 1;
+                self.press = Some(PressWin {
+                    comp,
+                    frame: (i32::MIN, 0, 0, 0),
+                    style: (i32::MIN, (0, 0, 0), 0),
+                    visible: false,
+                });
+            }
+            let win = self.press.as_mut().unwrap();
+            // 尺寸基准/颜色/透明度变化时重新应用样式（颜色与透明度取 guiBgcolor / guiOpacity）
+            if win.style != (m, bgcolor, opacity) {
+                win.comp.set_scale(scale);
+                win.comp.set_press_mode(
+                    m,
+                    Color::from_argb_u8(opacity, bgcolor.0, bgcolor.1, bgcolor.2),
+                    opacity,
+                );
+                win.comp.apply_styles(click_through);
+                win.style = (m, bgcolor, opacity);
+            }
+            if win.frame != (x, y, w, h) {
+                win.comp.set_scale(scale);
+                win.comp.set_frame(x, y, w, h, scale, false);
+                win.frame = (x, y, w, h);
+            }
+        }
+        let Some(win) = self.press.as_mut() else {
+            return;
+        };
+        if !win.visible {
+            win.comp.show();
+            win.visible = true;
+        }
+        // 按下显示、释放消失：状态只由键鼠按下决定，不受 guiLife 淡出影响
+        win.comp
+            .set_press_state(crate::input::any_mouse_down(), crate::input::any_key_down());
     }
 
     /// ShowCtrlState：控制键状态窗
@@ -920,6 +1031,10 @@ pub fn run(shared: Arc<Shared>, rx: Receiver<String>) {
                 c.comp.hide();
             }
             manager.appwin = None;
+            if let Some(p) = &mut manager.press {
+                p.comp.hide();
+            }
+            manager.press = None;
         }
 
         // 消费显示队列（CallShow）
@@ -928,6 +1043,8 @@ pub fn run(shared: Arc<Shared>, rx: Receiver<String>) {
         }
 
         manager.tick_overlays();
+        // 按下/释放状态示意图需要及时响应（20ms 一次；内部只在状态/位置变化时才重绘）
+        manager.update_press_state();
         if tick_count % 3 == 0 {
             // ~60ms 刷新控制键状态（AHK 为 50ms）
             manager.update_ctrl();

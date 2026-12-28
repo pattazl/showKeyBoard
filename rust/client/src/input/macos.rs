@@ -5,7 +5,7 @@
 //! 与 Windows 的低级钩子一样，回调只做最轻量的状态更新与入队，
 //! 字符串处理、配置读取、界面显示与统计上报都在消费线程完成。
 #![allow(dead_code)]
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,31 @@ use super::{add_modifier, in_skip, is_ctrl_vk, vk_name};
 /// 连续按键（含自动重复）计数，抬起时复位；与控制键分开统计
 static REPEAT_RECORD: AtomicI32 = AtomicI32::new(0);
 static CTRL_REPEAT_RECORD: AtomicI32 = AtomicI32::new(0);
+
+// ===== 当前按下状态（供 GUI「按下/释放状态显示」使用，与按键显示/统计解耦）=====
+/// 鼠标按下位图：bit0 左键 / bit1 右键 / bit2 中键 / bit3 X1 / bit4 X2
+static MOUSE_DOWN_BITS: AtomicU32 = AtomicU32::new(0);
+
+fn mouse_bit(name: &str) -> Option<u32> {
+    Some(match name {
+        "LButton" => 0,
+        "RButton" => 1,
+        "MButton" => 2,
+        "XButton1" => 3,
+        "XButton2" => 4,
+        _ => return None,
+    })
+}
+
+/// 当前是否有按键处于按下状态（物理状态，不受 skipRecord/skipShow 等显示过滤影响）
+pub(crate) fn any_key_down() -> bool {
+    crate::winutil::any_key_down()
+}
+
+/// 当前是否有鼠标按键处于按下状态
+pub(crate) fn any_mouse_down() -> bool {
+    MOUSE_DOWN_BITS.load(Ordering::Relaxed) != 0
+}
 
 const EVENT_QUEUE_SIZE: usize = 2048;
 static EVENT_TX: OnceLock<Sender<Ev>> = OnceLock::new();
@@ -240,6 +265,15 @@ fn key_event(key: Key, down: bool) {
 
 fn button_event(btn: Button, down: bool) {
     let Some(name) = button_name(btn) else { return };
+    // 先更新物理按下状态：即使该按键被 skipShow 等过滤掉也要有按下反馈
+    if let Some(bit) = mouse_bit(name) {
+        let mask = 1u32 << bit;
+        if down {
+            MOUSE_DOWN_BITS.fetch_or(mask, Ordering::Relaxed);
+        } else {
+            MOUSE_DOWN_BITS.fetch_and(!mask, Ordering::Relaxed);
+        }
+    }
     if let Some(tx) = EVENT_TX.get() {
         let _ = tx.try_send(Ev::Button { name, down });
     }

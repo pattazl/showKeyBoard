@@ -380,6 +380,12 @@
                 <n-input-number v-model:value="allConfig.dialog.guiMargin" />
               </template>
             </n-list-item>
+            <n-list-item>{{ contentText.intro272 }}<span class="var-tag">guiPressStateShow</span>
+              <div class="intro">{{ contentText.intro273 }}</div>
+              <template #suffix>
+                <n-switch v-model:value="allConfig.dialog.guiPressStateShow" :round="false" />
+              </template>
+            </n-list-item>
             <n-list-item>{{ contentText.intro47 }}<span class="var-tag">guiEdge</span>
               <template #suffix>
                 <n-switch v-model:value="allConfig.dialog.guiEdge" :round="false" />
@@ -851,6 +857,7 @@ export default defineComponent({
       'guiTextFont', 'guiTextSize', 'guiTextWeight', 'guiTextColor', 'guiLife', 'guiInterval',
       'guiPos', 'guiPosXY', 'guiPosOffsetX', 'guiPosOffsetY', 'guiDpiscale', 'guiMonitorNum',
       'guiMargin', 'guiEdge', 'txtSplit', 'ctrlX', 'ctrlY', 'activeAppShowX', 'activeAppShowY',
+      'guiPressStateShow',
       'ctrlWidth', 'ctrlBgcolor', 'ctrlOpacity',
       'ctrlTextFont', 'ctrlTextSize', 'ctrlTextWeight', 'ctrlTextColor', 'ctrlRadius', 'guiRadius',
       'ctrlHeigth', 'guiFadeMs']

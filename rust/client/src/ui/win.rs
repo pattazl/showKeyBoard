@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateFontW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DeleteObject,
-    DrawTextW, EndPaint, FillRect, GetStockObject, InvalidateRect, RoundRect, SelectObject,
-    SetBkMode, SetTextColor, SetWindowRgn, UpdateWindow, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
-    DEFAULT_PITCH, DT_NOPREFIX, DT_WORDBREAK, FF_DONTCARE, HGDIOBJ, NULL_BRUSH,
+    DrawTextW, Ellipse, EndPaint, FillRect, GetStockObject, InvalidateRect, Rectangle, RoundRect,
+    SelectObject, SetBkMode, SetTextColor, SetWindowRgn, UpdateWindow, CLIP_DEFAULT_PRECIS,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DT_NOPREFIX, DT_WORDBREAK, FF_DONTCARE, HGDIOBJ, NULL_BRUSH,
     OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -56,6 +56,21 @@ struct State {
     radius: f32,
     scale: f32,
     fade: f32,
+    /// 按下/释放示意图模式：Some 时窗口只画示意图（不画文本/边框）
+    press: Option<PressState>,
+    /// 示意图颜色（取 guiBgcolor）
+    press_color: Color,
+    /// 示意图边框颜色（取 guiBgcolor 的反色）
+    press_edge: Color,
+    /// 示意图尺寸基准（guiMargin 换算后的物理像素，绘制时不再乘 scale）
+    press_margin: i32,
+}
+
+/// 按下/释放状态示意图：椭圆表示鼠标，矩形表示键盘
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct PressState {
+    pub mouse: bool,
+    pub key: bool,
 }
 
 impl Default for State {
@@ -72,6 +87,10 @@ impl Default for State {
             radius: 0.0,
             scale: 1.0,
             fade: 1.0,
+            press: None,
+            press_color: Color::default(),
+            press_edge: Color::default(),
+            press_margin: 5,
         }
     }
 }
@@ -199,6 +218,49 @@ impl PopupWindow {
     pub fn set_fade(&self, f: f32) {
         self.with_state(|st| st.fade = f.clamp(0.0, 1.0));
         self.apply_layered();
+        self.invalidate();
+    }
+
+    /// 切换为「按下/释放状态示意图」模式：背景用品红颜色键抠掉，
+    /// 形状用 guiBgcolor 绘制，整体不透明度取 guiOpacity。
+    /// `margin` 为换算好的物理像素（窗口尺寸与形状尺寸共用同一基准）。
+    pub fn set_press_mode(&self, margin: i32, color: Color, opacity: u8) {
+        self.with_state(|st| {
+            st.press = Some(PressState::default());
+            st.press_color = color;
+            // 边框取 guiBgcolor 的反色，1px 实线，透明度沿用窗口整体 alpha
+            st.press_edge = Color::from_argb_u8(
+                255,
+                255 - color.r,
+                255 - color.g,
+                255 - color.b,
+            );
+            st.press_margin = margin.max(0);
+            st.label.clear();
+            st.show_edge = false;
+            // 品红做颜色键（apply_layered 在 bg.a != 0 时使用 CANARY_KEY）
+            st.bg = Color::from_argb_u8(255, 255, 0, 255);
+            // txt 只用于承载窗口整体 alpha（guiOpacity），不作为文本颜色使用
+            st.txt = Color::from_argb_u8(opacity, 0, 0, 0);
+        });
+        self.apply_layered();
+        self.invalidate();
+    }
+
+    /// 更新鼠标/键盘按下状态（状态未变化时不重绘）
+    pub fn set_press_state(&self, mouse: bool, key: bool) {
+        let want = PressState { mouse, key };
+        let changed = self
+            .with_state_ret(|st| st.press.map(|p| p != want).unwrap_or(false))
+            .unwrap_or(false);
+        if !changed {
+            return;
+        }
+        self.with_state(|st| {
+            if st.press.is_some() {
+                st.press = Some(want);
+            }
+        });
         self.invalidate();
     }
 
@@ -404,6 +466,34 @@ unsafe fn paint(hwnd: HWND) {
     let brush = CreateSolidBrush(rgb(&st.bg));
     FillRect(hdc, &rc, brush);
     DeleteObject(brush as HGDIOBJ);
+
+    // 按下/释放示意图：椭圆=鼠标，矩形=键盘（未按下的形状不绘制，即「释放消失」）
+    if let Some(press) = st.press {
+        let m = st.press_margin.max(0);
+        if m > 0 {
+            let mouse_w = (m as f64 * 4.5).round() as i32; // 鼠标形状宽度 = guiMargin * 4.5
+            let key_w = m * 9; // 键盘形状宽度 = guiMargin * 9
+            let shape_h = m * 3; // 高度 = guiMargin * 3
+            let gap = m * 2;     // 两个形状间距 = guiMargin * 2
+            let brush = CreateSolidBrush(rgb(&st.press_color));
+            // 1px 实线边框，颜色为 guiBgcolor 的反色
+            let pen = CreatePen(PS_SOLID as i32, 1, rgb(&st.press_edge));
+            let ob = SelectObject(hdc, brush as HGDIOBJ);
+            let op = SelectObject(hdc, pen as HGDIOBJ);
+            if press.mouse {
+                Ellipse(hdc, 0, 0, mouse_w, shape_h);
+            }
+            if press.key {
+                Rectangle(hdc, mouse_w + gap, 0, mouse_w + gap + key_w, shape_h);
+            }
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            DeleteObject(pen as HGDIOBJ);
+            DeleteObject(brush as HGDIOBJ);
+        }
+        EndPaint(hwnd, &ps);
+        return;
+    }
 
     let radius = (st.radius * st.scale).round() as i32;
     // 边框（实色背景与透明背景都画）
