@@ -159,7 +159,7 @@ export default defineComponent({
       let res = await ajax('version')
       let ver = res?.ver
       if (ver != null) {
-        serverVer.value = `(Server ${ver})`
+        serverVer.value = `(Server/Client ${ver})`
       }
       let mVer = res?.majorVersion
       if (mVer != null) {
