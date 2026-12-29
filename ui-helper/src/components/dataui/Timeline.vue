@@ -347,6 +347,8 @@ export default defineComponent({
     const timeline = ref<any[]>([]);
     const appSegments = ref<any[]>([]);
     const selectedActiveIdx = ref<number>(-1);
+    // 应用轴过滤：点击某个 App 条目后只显示该 App，再次点击恢复显示全部
+    const selectedAppPath = ref<string>('');
     const expandedNames = ref<string[]>(['merged-summary']);
     // 当前缩放窗口（x 轴百分比 0~100），刷新/轮询时保持不变
     let lastZoom = { start: 0, end: 100 };
@@ -490,6 +492,11 @@ export default defineComponent({
       }
       // 缩放窗口：选中活跃段时定位到该段，否则沿用用户当前的缩放状态
       const zoomRange = focusRange ?? { start: lastZoom.start, end: lastZoom.end };
+      // 应用轴过滤：选中某个 App 后隐藏其他 App 的条目，再次点击同一 App 恢复全部。
+      // 此时取全天该 App 的条目（不受活跃段范围限制），保证左右滚动时其他活跃段中的同一 App 正常显示。
+      if (selectedAppPath.value) {
+        filteredApps = appSegments.value.filter(s => s.appPath === selectedAppPath.value);
+      }
       // App 颜色分配（10 种轮流，相同 App 固定同色 — 用全天 computed map）
       const appColorMap = allAppColorMap.value;
 
@@ -754,13 +761,11 @@ export default defineComponent({
             if (selectedActiveIdx.value >= 0) unfocusActiveSegment();
           }
         } else if (seriesIdx === 1) {
-          // 点 App 块 → 定位到它所在的活跃段（toggle 逻辑同上）
+          // 点 App 条目 → 只显示该 App（隐藏其他 App）；再次点同一 App → 恢复显示全部
           const appSeg = rawApps[idx]?.seg;
           if (!appSeg) return;
-          const matchIdx = activeSegments.value.findIndex(a => appSeg.start >= a.start && appSeg.end <= a.end);
-          if (matchIdx < 0) return;
-          if (matchIdx === selectedActiveIdx.value) unfocusActiveSegment();
-          else focusActiveSegment(matchIdx);
+          selectedAppPath.value = selectedAppPath.value === appSeg.appPath ? '' : appSeg.appPath;
+          nextTick(() => renderChart());
         }
       });
     }
@@ -803,6 +808,7 @@ export default defineComponent({
 
     function onDbChange(v: string) {
       setDbSel(v);
+      selectedAppPath.value = '';
       refresh();
       refreshRange();
       loadTimelineDates();
@@ -937,7 +943,9 @@ export default defineComponent({
     const sunPath = ref<string[]>(['total']);
     // 已加载的应用逐日使用时长（appPath → [{date, duration}]），点击应用后按日期展开
     const appDaily = ref<Record<string, { date: string; duration: number }[]>>({});
-    // 正在拉取逐日数据的应用（防止重复点击并发请求）
+    // 已加载的空闲逐日时长（点击空闲时间后按日期展开）
+    const idleDaily = ref<{ date: string; duration: number }[]>([]);
+    // 正在拉取逐日数据的节点（防止重复点击并发请求）
     const dailyLoadingPath = ref<string>('');
     let rangeRefreshing = false;
 
@@ -1010,7 +1018,21 @@ export default defineComponent({
             value: s.runMs || 0,
             itemStyle: { color: '#5470c6' },
             children: [
-              { id: 'idle', name: txt.value.idleTime, value: s.idleMs || 0, itemStyle: { color: '#6a5acd' } },
+              {
+                id: 'idle',
+                name: txt.value.idleTime,
+                value: s.idleMs || 0,
+                itemStyle: { color: '#6a5acd' },
+                // 已加载逐日空闲数据的，挂上「各日期」子层，实现点击空闲时间后按日期展开
+                ...(idleDaily.value.length > 0 ? {
+                  children: idleDaily.value.map(d => ({
+                    id: 'idle-day-' + d.date,
+                    name: d.date,
+                    value: d.duration,
+                    itemStyle: { color: '#6a5acd' },
+                  })),
+                } : {}),
+              },
               {
                 id: 'active',
                 name: txt.value.activeTime,
@@ -1055,8 +1077,8 @@ export default defineComponent({
     function renderSun() {
       if (!sunRef.value) return;
       if (!sunChart) sunChart = echarts.init(sunRef.value, store.myTheme === 'dark' ? 'dark' : undefined);
-      // 是否有应用已展开逐日数据：决定环数与各环半径分配
-      const hasDaily = Object.values(appDaily.value).some(v => (v || []).length > 0);
+      // 是否有节点（应用 / 空闲）已展开逐日数据：决定环数与各环半径分配
+      const hasDaily = Object.values(appDaily.value).some(v => (v || []).length > 0) || idleDaily.value.length > 0;
       const option: any = {
         tooltip: {
           trigger: 'item',
@@ -1173,6 +1195,11 @@ export default defineComponent({
         const data = p?.data;
         const id = data?.id;
         if (typeof id !== 'string') return;
+        // 点击空闲时间：首次点击先按日期维度拉取空闲时长，再展开出「各日期」外环
+        if (id === 'idle' && idleDaily.value.length === 0) {
+          loadIdleDaily(id);
+          return;
+        }
         // 点击应用：首次点击先按日期维度拉取该应用使用时长，再展开出「各日期」外环
         if (id.startsWith('app-') && typeof data.appPath === 'string' && !appDaily.value[data.appPath]) {
           loadAppDaily(data.appPath, id);
@@ -1218,6 +1245,41 @@ export default defineComponent({
       }
     }
 
+    // 按当前选择的日期范围，拉取逐日空闲时长，并展开到空闲时间节点
+    async function loadIdleDaily(nodeId: string) {
+      if (dailyLoadingPath.value) return;
+      dailyLoadingPath.value = 'idle';
+      try {
+        let s = dayjs(rangeStart.value).format('YYYY-MM-DD');
+        let e = dayjs(rangeEnd.value).format('YYYY-MM-DD');
+        if (s > e) { const t = s; s = e; e = t; }
+        const r: any = await ajax('idleDailyStats', {
+          start: s, end: e,
+          idleThresholdMs: Math.round(idleMinutes.value * 60_000),
+          db: selectedDb.value,
+        });
+        if (r && r.ok === false) {
+          message.error(txt.value.rangeFail + (r.msg || ''));
+          return;
+        }
+        idleDaily.value = Array.isArray(r?.days) ? r.days : [];
+        if (!idleDaily.value.length) {
+          message.warning(txt.value.rangeEmpty);
+          return;
+        }
+        await nextTick();
+        renderSun();
+        const path = findNodePath(rangeTree.value, nodeId);
+        if (path) sunPath.value = path;
+        sunChart?.dispatchAction({ type: 'sunburstRootToNode', targetNodeId: nodeId });
+      } catch (e: any) {
+        console.error('idleDailyStats error', e);
+        message.error(txt.value.rangeFail + (e?.message || 'error'));
+      } finally {
+        dailyLoadingPath.value = '';
+      }
+    }
+
     // 钻取到指定层级，并同步下方层级导航
     function drillTo(id: string) {
       const path = findNodePath(rangeTree.value, id);
@@ -1231,8 +1293,9 @@ export default defineComponent({
       if (rangeRefreshing) return;
       rangeRefreshing = true;
       rangeLoading.value = true;
-      // 日期范围变化后，之前按日期展开的应用数据已失效，清空重来
+      // 日期范围变化后，之前按日期展开的应用 / 空闲数据已失效，清空重来
       appDaily.value = {};
+      idleDaily.value = [];
       try {
         let s = dayjs(rangeStart.value).format('YYYY-MM-DD');
         let e = dayjs(rangeEnd.value).format('YYYY-MM-DD');
@@ -1310,6 +1373,7 @@ export default defineComponent({
     });
     watch(() => dateStr.value, () => {
       lastZoom = { start: 0, end: 100 };
+      selectedAppPath.value = '';
       refresh(); selectedActiveIdx.value = -1;
       if (isToday.value) startPoll(); else stopPoll();
     });

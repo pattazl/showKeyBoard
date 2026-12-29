@@ -350,6 +350,7 @@ fn build_router(state: AppState) -> Router {
         .route("/appSegments", post(handlers::app_segments))
         .route("/rangeStats", post(handlers::range_stats))
         .route("/appDailyStats", post(handlers::app_daily_stats))
+        .route("/idleDailyStats", post(handlers::idle_daily_stats))
         .route("/systemEvents", post(handlers::system_events))
         .route("/deleteTimeline", post(handlers::delete_timeline))
         .route("/ws", get(websocket::ws_handler))

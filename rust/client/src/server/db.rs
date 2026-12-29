@@ -2206,4 +2206,69 @@ pub fn compute_app_daily_stats(
     Ok(days)
 }
 
+/// 统计日期区间 [start_date, end_date] 内每天的空闲时长（旭日图点击空闲时间后按日期展开）。
+/// - 口径与 compute_range_stats 的 idleMs 一致：累计每天 timeline 中 idle 段的时长；
+/// - 当天截断到当前时刻，未来日期不参与统计；
+/// - 只返回有时长（> 0）的日期，按日期升序，便于前端旭日图按日期展开。
+pub fn compute_idle_daily_stats(
+    db_path: &str,
+    start_date: &str,
+    end_date: &str,
+    idle_threshold_ms: i64,
+    merge_window_ms: i64,
+) -> Result<Vec<serde_json::Value>, String> {
+    use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
+
+    let start = NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    let end = NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+        .map_err(|e| e.to_string())?;
+    if end < start {
+        return Err("end date is before start date".to_string());
+    }
+    let now = Local::now();
+    let today = now.date_naive();
+    let now_ts = now.timestamp_millis();
+
+    let mut days: Vec<serde_json::Value> = Vec::new();
+    let mut cur = start;
+    while cur <= end {
+        // 未来日期不参与统计
+        if cur > today {
+            break;
+        }
+        let date = cur.format("%Y-%m-%d").to_string();
+        let day_start = Local
+            .with_ymd_and_hms(cur.year(), cur.month(), cur.day(), 0, 0, 0)
+            .single()
+            .ok_or_else(|| format!("invalid date: {}", date))?
+            .timestamp_millis();
+        let day_end_ts = day_start + 86_400_000;
+        let is_today = cur == today;
+        // 当天截断到当前时刻，历史日期统计整天
+        let effective_end = if is_today { now_ts.min(day_end_ts) } else { day_end_ts };
+        if effective_end <= day_start {
+            cur += Duration::days(1);
+            continue;
+        }
+        let mut dur: i64 = 0;
+        if let Ok(tl) = compute_timeline(
+            db_path, &date, idle_threshold_ms, merge_window_ms,
+            if is_today { Some(effective_end) } else { None },
+        ) {
+            for seg in tl {
+                if seg["type"].as_str() == Some("idle") {
+                    dur += seg["duration"].as_i64().unwrap_or(0);
+                }
+            }
+        }
+        if dur > 0 {
+            days.push(serde_json::json!({ "date": date, "duration": dur }));
+        }
+        cur += Duration::days(1);
+    }
+
+    Ok(days)
+}
+
 
