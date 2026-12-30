@@ -292,7 +292,7 @@ fn handle_key(shared: &Arc<Shared>, vk: u32, extended: bool) {
     let (max, skipped) = {
         let cfg = shared.cfg.read().unwrap();
         let max = if is_ctrl { cfg.max_ctrlpress_count } else { cfg.max_keypress_count };
-        (max, in_skip(&cfg.skip_keys(), &name))
+        (max, in_skip(&cfg.skip_set, &name))
     };
     if skipped || rep_atomic.load(Ordering::Relaxed) >= max {
         return;
@@ -306,7 +306,7 @@ fn handle_key(shared: &Arc<Shared>, vk: u32, extended: bool) {
 fn handle_mouse(shared: &Arc<Shared>, name: &str) {
     let (skipped, show_mouse) = {
         let cfg = shared.cfg.read().unwrap();
-        (in_skip(&cfg.skip_keys(), name), cfg.show_mouse_event != 0)
+        (in_skip(&cfg.skip_set, name), cfg.show_mouse_event != 0)
     };
     if skipped || !show_mouse {
         return;

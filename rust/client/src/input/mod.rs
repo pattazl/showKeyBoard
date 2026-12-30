@@ -105,7 +105,14 @@ pub(crate) fn add_modifier() -> String {
     ];
     let mut s = String::new();
     for (vk, sym) in ORDER {
-        if crate::winutil::key_down(vk) {
+        // Windows：钩子消费线程内读本地按下位图（KEY_DOWN_BITS），
+        // 避免每次按键对 8 个修饰键各做一次 GetAsyncKeyState 用户态系统调用。
+        // macOS 没有位图，沿用 winutil::key_down。
+        #[cfg(windows)]
+        let down = crate::input::windows::is_key_down(vk as u32);
+        #[cfg(not(windows))]
+        let down = crate::winutil::key_down(vk);
+        if down {
             s.push_str(sym);
         }
     }
@@ -114,7 +121,7 @@ pub(crate) fn add_modifier() -> String {
 
 /// AHK GetKeyName 的名称归一化：skipRecord 里用户常写简写（Esc / Del / Ctrl），
 /// AHK 内部会统一成规范名再比较，这里做等价处理，避免简写失效。
-fn canonical_key(name: &str) -> &str {
+pub(crate) fn canonical_key(name: &str) -> &str {
     match name {
         "Esc" => "Escape",
         "Ctrl" => "Control",
@@ -127,9 +134,8 @@ fn canonical_key(name: &str) -> &str {
     }
 }
 
-pub(crate) fn in_skip(set: &[String], name: &str) -> bool {
-    let target = canonical_key(name);
-    set.iter().any(|k| canonical_key(k) == target)
+pub(crate) fn in_skip(set: &std::collections::HashSet<String>, name: &str) -> bool {
+    set.contains(canonical_key(name))
 }
 
 pub(crate) fn is_ctrl_vk(vk: u32) -> bool {

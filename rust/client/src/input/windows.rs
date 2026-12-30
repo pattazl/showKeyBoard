@@ -90,6 +90,21 @@ pub(crate) fn any_mouse_down() -> bool {
     MOUSE_DOWN_BITS.load(Ordering::Relaxed) != 0
 }
 
+/// 指定 VK 当前是否按下（读本地按下位图，非系统权威）。
+///
+/// 供 add_modifier 在按键热路径上使用：位图由钩子 down/up 事件维护，
+/// 避免每次按键对 8 个修饰键各调用一次 GetAsyncKeyState 用户态系统调用。
+/// 语义与 key_down 一致（down 事件到达即为按下），抬起不成对时由
+/// refresh_key_state 周期性校正。
+pub(crate) fn is_key_down(vk: u32) -> bool {
+    let idx = (vk >> 6) as usize;
+    if idx >= KEY_DOWN_BITS.len() {
+        return false;
+    }
+    let mask = 1u64 << (vk & 63);
+    KEY_DOWN_BITS[idx].load(Ordering::Relaxed) & mask != 0
+}
+
 /// 用系统权威键状态校正按下位图。
 /// 位图由钩子事件推导，只保证「按下」事件一定到达（监控/按键显示只依赖它），
 /// 而「抬起」事件可能与按下不成对：同一物理键按下/抬起上报的 VK 不一致
@@ -262,7 +277,7 @@ fn handle_key(shared: &Arc<Shared>, vk: u32, extended: bool, injected: bool) {
     let name = vk_name(vk, extended);
     let skipped = {
         let cfg = shared.cfg.read().unwrap();
-        in_skip(&cfg.skip_keys(), &name)
+        in_skip(&cfg.skip_set, &name)
     };
     if skipped {
         return;
@@ -308,7 +323,7 @@ fn handle_mouse(shared: &Arc<Shared>, msg: usize, data: u16, injected: bool) {
     };
     let (skipped, show_mouse) = {
         let cfg = shared.cfg.read().unwrap();
-        (in_skip(&cfg.skip_keys(), name), cfg.show_mouse_event != 0)
+        (in_skip(&cfg.skip_set, name), cfg.show_mouse_event != 0)
     };
     if skipped || !show_mouse {
         return;

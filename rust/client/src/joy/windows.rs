@@ -71,13 +71,17 @@ fn check_joy_state_xinput(dll: &XInputDll, shared: &Arc<Shared>, joy_holds: &mut
     const BUTTON_ARR: [u16; 11] = [
         A, B, X, Y, LEFT_SHOULDER, RIGHT_SHOULDER, BACK, START, LEFT_THUMB, RIGHT_THUMB, GUIDE,
     ];
-    let trigger_holds = 10i32;
-    let thumb_holds = 2000i32;
+    const TRIGGER_HOLDS: i32 = 10;
+    const THUMB_HOLDS: i32 = 2000;
+    // 复用缓冲区，避免每 cid 一次 held 中间 Vec 堆分配
+    let mut held_this_pass: Vec<String> = Vec::new();
     for cid in 1u32..=4 {
         let mut state = XInputState::default();
         if unsafe { (dll.get_state)(cid - 1, &mut state) } != 0 {
             continue;
         }
+        let prefix = format!("{}Joy", cid);
+        held_this_pass.clear();
         let mut keys: Vec<String> = Vec::new();
         let low4 = state.w_buttons & 0x000F;
         for (i, po) in POV_ARR.iter().enumerate() {
@@ -91,22 +95,22 @@ fn check_joy_state_xinput(dll: &XInputDll, shared: &Arc<Shared>, joy_holds: &mut
                 keys.push(format!("{}Joy{}", cid, i + 1));
             }
         }
-        if state.left_trigger as i32 > trigger_holds {
+        if state.left_trigger as i32 > TRIGGER_HOLDS {
             keys.push(format!("{}JoyLT", cid));
         }
-        if state.right_trigger as i32 > trigger_holds {
+        if state.right_trigger as i32 > TRIGGER_HOLDS {
             keys.push(format!("{}JoyRT", cid));
         }
-        if (state.thumb_lx as i32).abs() > thumb_holds {
+        if (state.thumb_lx as i32).abs() > THUMB_HOLDS {
             keys.push(format!("{}JoyX", cid));
         }
-        if (state.thumb_ly as i32).abs() > thumb_holds {
+        if (state.thumb_ly as i32).abs() > THUMB_HOLDS {
             keys.push(format!("{}JoyY", cid));
         }
-        if (state.thumb_rx as i32).abs() > thumb_holds {
+        if (state.thumb_rx as i32).abs() > THUMB_HOLDS {
             keys.push(format!("{}JoyU", cid));
         }
-        if (state.thumb_ry as i32).abs() > thumb_holds {
+        if (state.thumb_ry as i32).abs() > THUMB_HOLDS {
             keys.push(format!("{}JoyR", cid));
         }
         // 按下的计数 +1（不超过 max），松开的复位
@@ -116,15 +120,11 @@ fn check_joy_state_xinput(dll: &XInputDll, shared: &Arc<Shared>, joy_holds: &mut
             if *c <= max_press {
                 push_txt(shared, k, false);
             }
+            held_this_pass.push(k.clone());
         }
-        let prefix = format!("{}Joy", cid);
-        let held: Vec<String> = joy_holds
-            .keys()
-            .filter(|k| k.starts_with(&prefix) && keys.contains(k))
-            .cloned()
-            .collect();
+        // 松开复位：单趟扫描同 cid key，O(n) 完成（原逻辑 O(n²)）
         for (k, v) in joy_holds.iter_mut() {
-            if k.starts_with(&prefix) && !held.contains(k) {
+            if k.starts_with(&prefix) && !held_this_pass.contains(k) {
                 *v = 0; // 松开
             }
         }
@@ -169,6 +169,9 @@ unsafe fn load_winmm() -> Option<Winmm> {
 /// joyGetPosEx 方案（对应 AHK 方案1 的 getJoyInfo 逻辑）
 fn check_joy_state_winmm(dll: &Winmm, shared: &Arc<Shared>, joy_holds: &mut HashMap<String, i32>, max_press: i32) {
     const JOY_RETURNALL: u32 = 0xFF;
+    // 复用一次循环内的 String 缓冲区，避免每按键 Vec 堆分配（format! 仍需 String，
+    // 但松开检测的 held 中间 Vec 被消除）。
+    let mut held_this_pass: Vec<String> = Vec::new();
     for cid in 1u32..=4 {
         let mut ji = JoyInfoEx::default();
         ji.size = std::mem::size_of::<JoyInfoEx>() as u32;
@@ -176,6 +179,8 @@ fn check_joy_state_winmm(dll: &Winmm, shared: &Arc<Shared>, joy_holds: &mut Hash
         if unsafe { (dll.joy_get_pos_ex)(cid - 1, &mut ji) } != 0 {
             continue;
         }
+        let prefix = format!("{}Joy", cid);
+        held_this_pass.clear();
         let mut keys: Vec<String> = Vec::new();
         // Z: <50 RT, >50 LT（AHK: val<50 -> RT, val>50 -> LT）
         let z = (ji.zpos as f32 / 65535.0 * 100.0).round() as i32;
@@ -212,15 +217,12 @@ fn check_joy_state_winmm(dll: &Winmm, shared: &Arc<Shared>, joy_holds: &mut Hash
             if *c <= max_press {
                 push_txt(shared, k, false);
             }
+            held_this_pass.push(k.clone());
         }
-        let prefix = format!("{}Joy", cid);
-        let held: Vec<String> = joy_holds
-            .keys()
-            .filter(|k| k.starts_with(&prefix) && keys.contains(k))
-            .cloned()
-            .collect();
+        // 松开复位：原逻辑先 collect held 再迭代整个 HashMap（O(n²)），
+        // 改为单趟扫描 joy_holds 中同 cid 的 key，O(n) 完成。
         for (k, v) in joy_holds.iter_mut() {
-            if k.starts_with(&prefix) && !held.contains(k) {
+            if k.starts_with(&prefix) && !held_this_pass.contains(k) {
                 *v = 0;
             }
         }

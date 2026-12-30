@@ -204,20 +204,35 @@ impl Stats {
             ("<!", "LAlt"), (">!", "RAlt"),
             ("<+", "LShift"), (">+", "RShift"),
         ];
-        let mut left = txt.to_string();
-        for (sym, name) in MAPPING {
-            if left.contains(sym) {
-                if self.pre_push_key == name {
-                    if let Some(c) = self.keys.get_mut(name) {
-                        *c -= 1; // 重复计数修正（与 AHK 一致）
+        // 修饰键前缀始终位于 txt 开头（add_modifier 输出在前、按键名在后）。
+        // 逐个前缀剥离：每剥离一个符号就对应记录该修饰键，并修正重复计数；
+        // 剥离后的剩余串作为纯按键名再记录一次。
+        // 原先用 left.to_string() + left.replace(sym,"") 每次含符号都重新分配 String，
+        // 改为前缀切片后整个过程零堆分配（仅最终 pre_push_key 需一次 to_string）。
+        let mut rest = txt;
+        let mut stripped_any = false;
+        loop {
+            let mut matched = false;
+            for (sym, name) in MAPPING {
+                if let Some(next) = rest.strip_prefix(sym) {
+                    if self.pre_push_key == name {
+                        if let Some(c) = self.keys.get_mut(name) {
+                            *c -= 1; // 重复计数修正（与 AHK 一致）
+                        }
                     }
+                    self.add_record(cfg, name, is_mouse);
+                    rest = next;
+                    stripped_any = true;
+                    matched = true;
+                    break; // 重新从第一个符号匹配剩余串（保持原 MAPPING 遍历顺序）
                 }
-                self.add_record(cfg, name, is_mouse);
-                left = left.replace(sym, "");
+            }
+            if !matched {
+                break;
             }
         }
-        if left != txt {
-            self.add_record(cfg, &left, is_mouse);
+        if stripped_any {
+            self.add_record(cfg, rest, is_mouse);
         }
         self.pre_push_key = txt.to_string();
         self.update_time = winutil::now_string(false);
@@ -311,61 +326,68 @@ pub fn env_full_version() -> String {
 /// 因此这里不再 clone 整个 Config（每次按键 ~50 次堆分配会导致 Windows 分配器
 /// 碎片化、常驻内存持续膨胀），而是分阶段读取。
 pub fn push_txt(shared: &Shared, txt: &str, is_mouse: bool) {
-    // 惰性查询进程名：仅在确实要用它做过滤时才查（needShowKey / needRecordKey
-    // 全关，或对应过滤器为空时都不查）。foreground_proc_name 内部按前台进程缓存，
-    // 同进程连续输入不会重复 OpenProcess。
-    let proc_name = {
+    // 一次性读取所有需要的配置字段（原先分 3 次获取 cfg 读锁，每次按键
+    // 3 次 RwLock 原子操作；合并为 1 次，显著降低热路径锁竞争与原子开销）。
+    // 锁顺序约定：不在此持锁期间获取 stats 锁（stats 锁须先于 cfg 读锁）。
+    let (
+        need_proc_name,
+        want_show,
+        want_record,
+        active_re,
+        monitor_re,
+        hide_pwd,
+        active_empty,
+        monitor_empty,
+    ) = {
         let cfg = shared.cfg.read().unwrap();
         let is_mouse_show = !is_mouse || (cfg.show_mouse_event >> 1 & 1) == 1;
         let is_mouse_record = !is_mouse || (cfg.show_mouse_event & 1) == 1;
-        let want_show =
-            cfg.need_show_key && is_mouse_show && !cfg.active_window_proc.is_empty();
-        let want_record =
-            cfg.need_record_key && is_mouse_record && !cfg.monitor_proc.is_empty();
-        if want_show || want_record {
-            winutil::foreground_proc_name()
-        } else {
-            String::new()
-        }
+        let want_show = cfg.need_show_key && is_mouse_show;
+        let want_record = cfg.need_record_key && is_mouse_record;
+        // 仅当确实需要进程名做匹配时才查询前台进程（OpenProcess 代价较高）
+        let need_proc_name = want_show && !cfg.active_window_proc.is_empty()
+            || want_record && !cfg.monitor_proc.is_empty();
+        (
+            need_proc_name,
+            want_show,
+            want_record,
+            cfg.active_window_proc_re.clone(),
+            cfg.monitor_proc_re.clone(),
+            cfg.hide_in_win_pwd,
+            cfg.active_window_proc.is_empty(),
+            cfg.monitor_proc.is_empty(),
+        )
+    };
+
+    // 惰性查询进程名（不持锁）
+    let proc_name = if need_proc_name {
+        winutil::foreground_proc_name()
+    } else {
+        String::new()
     };
 
     // 阶段 1：显示过滤（needShowKey + activeWindowProc）
-    let (should_show, mask_txt) = {
-        let cfg = shared.cfg.read().unwrap();
-        let is_mouse_show = !is_mouse || (cfg.show_mouse_event >> 1 & 1) == 1;
-        if !cfg.need_show_key || !is_mouse_show {
-            (false, String::new())
-        } else {
-            let show = cfg.active_window_proc.is_empty()
-                || cfg
-                    .active_window_proc_re
-                    .as_ref()
-                    .map_or(false, |re| re.is_match(&proc_name));
-            let mut mask_txt = txt.to_string();
-            if cfg.hide_in_win_pwd && !is_mouse && winutil::focus_is_password() {
-                mask_txt = "*".to_string();
-            }
-            (show, mask_txt)
-        }
-    };
+    let should_show = want_show
+        && (active_empty
+            || active_re
+                .as_ref()
+                .map_or(false, |re| re.is_match(&proc_name)));
     if should_show {
+        // 仅在确实要显示时构造 mask_txt，避免无谓堆分配
+        let mask_txt = if hide_pwd && !is_mouse && winutil::focus_is_password() {
+            "*".to_string()
+        } else {
+            txt.to_string()
+        };
         let _ = shared.ui_tx.send(mask_txt);
     }
 
     // 阶段 2：记录过滤（needRecordKey + monitorProc 匹配才记录）
-    let need_record = {
-        let cfg = shared.cfg.read().unwrap();
-        let is_mouse_record = !is_mouse || (cfg.show_mouse_event & 1) == 1;
-        if !cfg.need_record_key || !is_mouse_record {
-            false
-        } else if cfg.monitor_proc.is_empty() {
-            true
-        } else {
-            cfg.monitor_proc_re
+    let need_record = want_record
+        && (monitor_empty
+            || monitor_re
                 .as_ref()
-                .map_or(false, |re| re.is_match(&proc_name))
-        }
-    };
+                .map_or(false, |re| re.is_match(&proc_name)));
     if need_record {
         let mut stats = shared.stats.lock().unwrap();
         let cfg = shared.cfg.read().unwrap();

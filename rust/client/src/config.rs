@@ -1,7 +1,7 @@
 //! 配置读取：完全使用 showKeyBoard.ini（含 showKeyBoard.desc.ini 默认值机制）。
 //! 读取兼容 ANSI/GBK 与 UTF-8（含 BOM）；写入统一保存为 UTF-8（无 BOM）。
 #![allow(dead_code)]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(windows)]
@@ -280,6 +280,10 @@ pub struct Config {
     pub pre_app_name_list: Vec<PreAppRule>, // 替换规则（含预编译正则）
     pub active_window_proc_re: Option<Arc<regex::Regex>>,
     pub monitor_proc_re: Option<Arc<regex::Regex>>,
+    /// skipRecord + skipCtrlKey 展开后的完整集合（canonical 化）。
+    /// 每次按键都要做 O(1) 命中查询，故在配置加载/热重载时预计算一次，
+    /// 避免热路径上 Vec 堆分配 + O(n) 线性扫描。
+    pub skip_set: HashSet<String>,
     pub record_history_max: usize,
     pub share_db_path: String,
     pub share_db_name: String,
@@ -438,6 +442,9 @@ impl Config {
         };
 
         let show_mouse_event = Self::desc_read_i32(&user_ini, desc, "common", "showMouseEvent", 1);
+        // 提前绑定 skip 相关局部变量，供后续构造 skip_set 使用
+        let skip_record = split_pipe(&Self::desc_read(&user_ini, desc, "common", "skipRecord", ""));
+        let skip_ctrl_key = Self::desc_read_i32(&user_ini, desc, "common", "skipCtrlKey", 0) == 1;
         let ui = UiParams {
             gui_width: Self::desc_read_i32(&user_ini, desc, "dialog", "guiWidth", 300),
             gui_height: Self::desc_read_i32(&user_ini, desc, "dialog", "guiHeigth", 0),
@@ -484,6 +491,10 @@ impl Config {
             show_key_only_web: Self::desc_read_i32(&user_ini, desc, "common", "showKeyOnlyWeb", 0) == 1,
         };
 
+        // 配置加载/热重载时预计算一次 skip 集合（canonical 化的 HashSet），
+        // 热路径每次按键 O(1) 命中，避免原先 Vec 堆分配 + O(n) 线性扫描。
+        let skip_set = Self::build_skip_set(skip_ctrl_key, &ui.ctrl_list, &skip_record);
+
         Config {
             ini_path,
             desc_path: None, // desc 已解析为 Ini，外部无需保存
@@ -492,8 +503,8 @@ impl Config {
             need_record_key,
             joy_method,
             need_traytip: Self::desc_read_bool(&user_ini, desc, "common", "needTraytip", true),
-            skip_record: split_pipe(&Self::desc_read(&user_ini, desc, "common", "skipRecord", "")),
-            skip_ctrl_key: Self::desc_read_i32(&user_ini, desc, "common", "skipCtrlKey", 0) == 1,
+            skip_record,
+            skip_ctrl_key,
             show_mouse_event,
             record_mouse_move: Self::desc_read_bool(&user_ini, desc, "common", "recordMouseMove", false),
             record_minute: Self::desc_read_bool(&user_ini, desc, "common", "recordMinute", true),
@@ -504,6 +515,7 @@ impl Config {
             monitor_proc,
             active_window_proc_re,
             monitor_proc_re,
+            skip_set,
             max_keypress_count: Self::desc_read_i32(&user_ini, desc, "common", "maxKeypressCount", 10),
             max_ctrlpress_count: Self::desc_read_i32(&user_ini, desc, "common", "maxCtrlpressCount", 1),
             auto_save_2db: Self::desc_read_i32(&user_ini, desc, "common", "autoSave2Db", 180),
@@ -540,12 +552,19 @@ impl Config {
     }
 
     /// skipKeys：与 AHK getAllSkipKey 一致，"{Name}" 集合
-    pub fn skip_keys(&self) -> Vec<String> {
-        let mut keys = Vec::new();
-        if self.skip_ctrl_key {
-            for k in &self.ui.ctrl_list {
+    ///
+    /// 预计算为 canonical 化的 HashSet，热路径（每次按键）O(1) 命中，
+    /// 避免原先每次按键 Vec 堆分配 + O(n) 线性扫描的开销。
+    pub fn build_skip_set(
+        skip_ctrl_key: bool,
+        ctrl_list: &[String],
+        skip_record: &[String],
+    ) -> HashSet<String> {
+        let mut keys: Vec<String> = Vec::new();
+        if skip_ctrl_key {
+            for k in ctrl_list {
                 keys.push(k.clone());
-                // Ctrl -> LControl/RControl 等展开
+                // Ctrl -> LControl/RControl 等展开（与原 skip_keys 一致）
                 match k.as_str() {
                     "Ctrl" => { keys.push("LControl".into()); keys.push("RControl".into()); }
                     "Alt" => { keys.push("LAlt".into()); keys.push("RAlt".into()); }
@@ -556,10 +575,12 @@ impl Config {
                 }
             }
         }
-        for k in &self.skip_record {
+        for k in skip_record {
             keys.push(k.clone());
         }
-        keys
+        // canonical 化后存入 HashSet：与 in_skip 的 canonical_key 逻辑对齐，
+        // 使 "Esc" 等简写与规范名 "Escape" 命中同一 key。
+        keys.iter().map(|k| crate::input::canonical_key(k).to_string()).collect()
     }
 
     pub fn server_url_print(&self) -> String {
