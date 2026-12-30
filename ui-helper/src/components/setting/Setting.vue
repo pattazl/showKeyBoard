@@ -613,7 +613,7 @@
               <template v-else>
                 <div class="img-editor-flex">
                   <div class="img-stage" ref="stageRef" @dragover.prevent @drop.prevent="onDropKey">
-                    <img :src="imageCfg.image" class="img-stage-img" draggable="false" />
+                    <img ref="imgRef" :src="imageCfg.image" class="img-stage-img" draggable="false" />
                     <div v-for="(k, i) in imageCfg.keys" :key="k.key" class="img-key-bar" :style="editorBarStyle(k)"
                       :title="k.key" @mousedown="startMoveKey(i, $event)">
                       <span class="img-key-bar-txt">{{ k.key }}</span>
@@ -977,6 +977,7 @@ export default defineComponent({
     const imageKeysJsonError = ref('')
     const fileInputRef = ref<HTMLInputElement | null>(null)
     const stageRef = ref<HTMLDivElement | null>(null)
+    const imgRef = ref<HTMLImageElement | null>(null)
 
     let IPlinks = []   // IP地址清单
 
@@ -1093,14 +1094,15 @@ export default defineComponent({
     // 拖拽按键到图片上放置，记录相对图片的坐标
     function onDropKey(ev: DragEvent) {
       const key = ev.dataTransfer?.getData('text/plain')
-      const stage = stageRef.value
-      if (!key || !stage || standardKeyNames.indexOf(key) < 0) return
+      // 坐标统一以图片左上角为 0,0 起点，使用图片自身矩形避免边框产生偏移
+      const target = imgRef.value ?? stageRef.value
+      if (!key || !target || standardKeyNames.indexOf(key) < 0) return
       if (imageCfg.value.keys.some((k: any) => k.key === key)) {
         message.warning(contentText.value.intro301)
         return
       }
       const cfg = imageCfg.value
-      const rect = stage.getBoundingClientRect()
+      const rect = target.getBoundingClientRect()
       if (!cfg.imgW || !cfg.imgH || rect.width <= 0 || rect.height <= 0) return
       const x = (ev.clientX - rect.left) / rect.width * cfg.imgW
       const y = (ev.clientY - rect.top) / rect.height * cfg.imgH
@@ -1117,12 +1119,12 @@ export default defineComponent({
     // 拖动已放置的按键调整位置
     function startMoveKey(index: number, ev: MouseEvent) {
       ev.preventDefault()
-      const stage = stageRef.value
+      const target = imgRef.value ?? stageRef.value
       const cfg = imageCfg.value
-      if (!stage || !cfg.imgW || !cfg.imgH) return
+      if (!target || !cfg.imgW || !cfg.imgH) return
       const k = cfg.keys[index]
       if (k == null) return
-      const rect = stage.getBoundingClientRect()
+      const rect = target.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
       const startX = ev.clientX, startY = ev.clientY
       const origX = k.x, origY = k.y
@@ -1779,6 +1781,7 @@ export default defineComponent({
       imageKeysJsonError,
       fileInputRef,
       stageRef,
+      imgRef,
       editorBarStyle,
       pickImage,
       clearImage,

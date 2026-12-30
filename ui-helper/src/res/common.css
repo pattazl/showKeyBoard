@@ -62,10 +62,16 @@ box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 
 /* 图片键盘热力图（今日数据/历史分析） */
 .img-keyboard-wrap {
-    position: relative;
     display: inline-block;
     max-width: 95%;
     user-select: none;
+}
+
+/* 热力条定位容器：只包含图片，坐标以图片左上角为 0,0 起点 */
+.img-keyboard-stage {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
 }
 
 .img-keyboard-bg {

@@ -38,9 +38,11 @@
       <n-card id="intro86" :title="contentText.intro86">
         <div id="main1" v-show="!imageKeyboard.active" style="height: 500px; min-width: 800px;width:95%;"></div>
         <div v-if="imageKeyboard.active" class="img-keyboard-wrap">
-          <img class="img-keyboard-bg" :src="imageKeyboard.src" alt="keyboard" />
-          <div v-for="(bar, i) in imageKeyboard.bars" :key="i" class="img-keyboard-bar" :style="bar.style"
-            :title="bar.tip"><span class="img-keyboard-bar-txt">{{ bar.label }}</span></div>
+          <div class="img-keyboard-stage">
+            <img class="img-keyboard-bg" :src="imageKeyboard.src" alt="keyboard" />
+            <div v-for="(bar, i) in imageKeyboard.bars" :key="i" class="img-keyboard-bar" :style="bar.style"
+              :title="bar.tip"><span class="img-keyboard-bar-txt">{{ bar.label }}</span></div>
+          </div>
           <div class="img-keyboard-legend">
             <span class="img-keyboard-legend-txt">0</span>
             <div class="img-keyboard-legend-bar" :style="{ background: heatLegendCss }"></div>
