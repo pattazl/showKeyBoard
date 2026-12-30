@@ -587,7 +587,7 @@ fn register_popup_class() {
 static LOOP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
-    static TICK: RefCell<Option<Box<dyn FnMut()>>> = const { RefCell::new(None) };
+    static TICK: RefCell<Option<Box<dyn FnMut() -> u32>>> = const { RefCell::new(None) };
 }
 
 unsafe extern "system" fn loop_wndproc(
@@ -600,7 +600,13 @@ unsafe extern "system" fn loop_wndproc(
         WM_TIMER => {
             TICK.with(|t| {
                 if let Some(f) = t.borrow_mut().as_mut() {
-                    f();
+                    let next_ms = f();
+                    // 动态调整定时器间隔：tick 返回所需的下次唤醒周期。
+                    // 空闲（无浮窗/无按键）时返回较大值（如 200ms），有活跃浮窗时返回 20ms，
+                    // 避免固定 20ms 轮询在空闲时持续唤醒消息循环造成无意义 CPU 占用。
+                    if next_ms > 0 {
+                        SetTimer(hwnd, 1, next_ms, None);
+                    }
                 }
             });
             0
@@ -609,8 +615,9 @@ unsafe extern "system" fn loop_wndproc(
     }
 }
 
-/// 在当前线程跑 Windows 消息循环，每 20ms 调用一次 tick。
-pub fn run_loop(tick: Box<dyn FnMut()>) {
+/// 在当前线程跑 Windows 消息循环。tick 返回值为下次定时器间隔（毫秒），
+/// 用于动态降频：空闲时拉长间隔，活跃时缩短间隔。
+pub fn run_loop(tick: Box<dyn FnMut() -> u32>) {
     unsafe {
         // 线程级禁用 IME：本线程只跑消息循环 + 定时器，从不接受文本输入。
         // 必须在创建任何窗口之前调用，否则 Windows 会在窗口创建时初始化 IME

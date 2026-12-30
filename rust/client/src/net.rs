@@ -165,7 +165,12 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                     crate::server::upload_data(body);
                 }
 
-                std::thread::sleep(Duration::from_millis(200));
+                // 动态降频：无 dirty 数据、无 pcinfo 待发时拉长到 1 秒；
+                // 有待处理数据时保持 200ms 快速响应。消除空闲时每 200ms 一次的
+                // stats 锁 + dirty 检查唤醒。
+                let has_pending = dirty || pc_flag != 0;
+                let interval = if has_pending { 200 } else { 1000 };
+                std::thread::sleep(Duration::from_millis(interval));
             }
         })
         .expect("spawn net thread")

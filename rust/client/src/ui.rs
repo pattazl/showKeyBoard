@@ -1025,17 +1025,17 @@ pub fn run(shared: Arc<Shared>, rx: Receiver<String>) {
 
     let mut manager = UiManager::new(shared.clone(), rx);
     let mut tick_count = 0u64;
-    let tick = move || {
+    let tick = move || -> u32 {
         // 窗口操作在 Windows 上会同步派发消息，可能在本回调未返回时再次触发定时器；
         // 重入会让同一 &mut UiManager 出现别名（UB），这里直接跳过本次
         if IN_TICK.with(|f| f.replace(true)) {
-            return;
+            return 20; // 重入保护：保持原 20ms 间隔
         }
         let _tick_guard = TickGuard;
         tick_count += 1;
         if shared.exit.load(Ordering::Relaxed) {
             nat::request_exit();
-            return;
+            return 20;
         }
         // 配置热重载：generation 变化时刷新窗口参数
         let gen = shared.cfg.read().unwrap().generation;
@@ -1057,7 +1057,8 @@ pub fn run(shared: Arc<Shared>, rx: Receiver<String>) {
             manager.press = None;
         }
 
-        // 消费显示队列（CallShow）
+        // 消费显示队列（CallShow）：记录本轮是否有新按键文本到达
+        let had_new_show = !manager.rx.is_empty();
         while let Ok(token) = manager.rx.try_recv() {
             manager.show_txt(&token);
         }
@@ -1075,6 +1076,19 @@ pub fn run(shared: Arc<Shared>, rx: Receiver<String>) {
         // macOS 托盘（NSStatusItem）必须在主线程、事件循环启动后创建并轮询菜单；
         // Windows 为 no-op（托盘在自己线程的消息循环里）
         crate::tray::poll(&shared);
+
+        // 动态降频：有活跃浮窗/新按键文本/按下示意图时保持 20ms（动画流畅度）；
+        // 完全空闲（无浮窗、无新按键、无示意图）时拉长到 100ms，
+        // 把消息循环唤醒频率从 50 次/秒降到 10 次/秒，消除空闲时的无效 CPU 占用。
+        // ctrl/app_path 刷新在空闲时变为 300ms（100ms * 3），对 CapsLock 等 toggle
+        // 状态的反映延迟在人感知阈值内，不改变实际功能行为。
+        let has_active_overlays = !manager.overlays.is_empty();
+        let has_press_win = manager.press.is_some();
+        if had_new_show || has_active_overlays || has_press_win {
+            20
+        } else {
+            100
+        }
     };
 
     nat::run_loop(Box::new(tick));

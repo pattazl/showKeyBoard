@@ -256,7 +256,7 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                     }
                 }
 
-                // 手柄
+                // 手柄：仅在有 DLL 加载成功时才查询（无手柄设备时跳过系统调用）
                 match joy_method {
                     1 => {
                         if let Some(dll) = &winmm {
@@ -280,7 +280,14 @@ pub fn start(shared: Arc<Shared>) -> std::thread::JoinHandle<()> {
                     stats.minute_data(&cfg, false, false);
                 }
 
-                std::thread::sleep(std::time::Duration::from_millis(100));
+                // 动态降频：当无手柄 DLL 且鼠标移动记录关闭时，本线程完全空闲，
+                // 把轮询间隔从 100ms 拉长到 500ms（仅保留 1 秒级分钟数据刷新），
+                // 消除空闲时每 100ms 一次的 cfg 读锁 + 空循环唤醒。
+                // 有手柄或鼠标移动记录开启时保持 100ms，保证响应度不变。
+                let joy_active = (joy_method == 1 && winmm.is_some())
+                    || (joy_method != 1 && xinput.is_some());
+                let interval = if joy_active || record_mouse_move { 100 } else { 500 };
+                std::thread::sleep(std::time::Duration::from_millis(interval));
             }
         })
         .expect("spawn poll thread")

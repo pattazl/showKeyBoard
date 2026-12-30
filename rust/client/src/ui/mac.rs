@@ -684,7 +684,9 @@ pub fn request_exit() {
 /// 悬浮提示都依赖 NSApplication 的事件分发（等价 `-[NSApplication run]` 内部的
 /// nextEventMatchingMask + sendEvent），只泵 run loop 时图标可见但点击无响应。
 /// 每轮都建独立的 autorelease pool，避免长期运行堆积自动释放对象。
-pub fn run_loop(mut tick: Box<dyn FnMut()>) {
+/// tick 返回值为下次事件等待时长（毫秒）：空闲时拉长，活跃时缩短，
+/// 与 Windows SetTimer 动态降频语义一致。
+pub fn run_loop(mut tick: Box<dyn FnMut() -> u32>) {
     unsafe {
         let app: id = msg_send![class!(NSApplication), sharedApplication];
         if app != nil {
@@ -696,10 +698,12 @@ pub fn run_loop(mut tick: Box<dyn FnMut()>) {
         let mode: id = NSString::alloc(nil).init_str("kCFRunLoopDefaultMode");
         while !EXIT.load(Ordering::Relaxed) {
             let pool: id = NSAutoreleasePool::new(nil);
-            tick();
-            // 最多等 20ms 取一个事件；取到就交给 AppKit 分发（状态栏菜单在此弹出）
+            let next_ms = tick();
+            // 空闲（next_ms>=200）时拉长事件等待时长，避免忙等造成 CPU 占用；
+            // 活跃（20ms）时保持原响应度。默认 20ms 与原行为一致。
+            let wait_s = (next_ms.max(20) as f64) / 1000.0;
             let until: id =
-                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02f64];
+                msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: wait_s];
             let event: id = msg_send![app,
                 nextEventMatchingMask: u64::MAX
                 untilDate: until
