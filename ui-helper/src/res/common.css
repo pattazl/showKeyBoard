@@ -60,6 +60,65 @@ height: 300px;
 box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 
+/* 图片键盘热力图（今日数据/历史分析） */
+.img-keyboard-wrap {
+    position: relative;
+    display: inline-block;
+    max-width: 95%;
+    user-select: none;
+}
+
+.img-keyboard-bg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+.img-keyboard-bar {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    border-radius: 2px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.img-keyboard-bar-txt {
+    font-size: 9px;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.8);
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+/* 图片键盘下方的热力值范围指示（类似参数键盘的 visualMap） */
+.img-keyboard-legend {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    max-width: 320px;
+}
+
+.img-keyboard-legend-bar {
+    flex: 1 1 auto;
+    height: 12px;
+    border-radius: 3px;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+.img-keyboard-legend-txt {
+    font-size: 12px;
+    color: #888;
+    min-width: 18px;
+    text-align: center;
+}
+
 /* 移动端适配 */
 @media (max-width: 768px) {
 .cards-grid {

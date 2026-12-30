@@ -1067,6 +1067,212 @@ function updateMouseMap(config: any) {
     }
   }
 }
+// ==================== 热力键盘（参数键盘 / 图片键盘）====================
+// 默认热力颜色：与参数键盘原有 ECharts visualMap 配色一致
+const HEAT_COLOR_FROM = '#50a3ba'
+const HEAT_COLOR_TO = '#d94e5d'
+// 标准键盘按键清单：参考 client 底层 vk_name（AHK 命名）以及鼠标按键
+const standardKeyNames: string[] = [
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
+  ...'0123456789'.split(''),
+  'Escape', 'Tab', 'CapsLock', 'LShift', 'LControl', 'LAlt', 'LWin', 'Space', 'RWin', 'RAlt',
+  'RControl', 'RShift', 'Enter', 'Backspace', 'AppsKey', 'PrintScreen', 'ScrollLock', 'Pause',
+  'Insert', 'Home', 'PgUp', 'Delete', 'End', 'PgDn',
+  'Up', 'Left', 'Down', 'Right',
+  '`', '-', '=', '[', ']', '\\', ';', "'", ',', '.', '/',
+  ...Array.from({ length: 24 }, (_, i) => 'F' + (i + 1)),
+  'NumLock', 'NumpadDiv', 'NumpadMult', 'NumpadSub', 'NumpadAdd', 'NumpadEnter',
+  'Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'Numpad4',
+  'Numpad5', 'Numpad6', 'Numpad7', 'Numpad8', 'Numpad9', 'NumpadDot',
+  'VolumeMute', 'VolumeDown', 'VolumeUp', 'MediaNext', 'MediaPrev', 'MediaStop', 'MediaPlayPause',
+  'BrowserBack', 'BrowserForward', 'BrowserRefresh', 'BrowserStop', 'BrowserSearch',
+  'BrowserFavorites', 'BrowserHome', 'LaunchMail', 'LaunchMedia', 'LaunchApp1', 'LaunchApp2',
+  'Sleep', 'Help',
+  'LButton', 'RButton', 'MButton', 'XButton1', 'XButton2',
+  'WheelUp', 'WheelDown', 'WheelLeft', 'WheelRight'
+]
+// 图片键盘中单个按键热力条配置
+interface ImageKeyCfg {
+  key: string
+  x: number           // 相对图片的 X 坐标（图片原始像素，热力条中心）
+  y: number           // 相对图片的 Y 坐标
+  wMul: number        // 基准宽度倍数
+  hMul: number        // 基准高度倍数
+  value: number       // 设置界面预览用的热力数值 0-100
+  blur: number        // 周围高斯模糊程度(px)
+}
+// 图片键盘整体配置
+interface ImageKeyboardCfg {
+  image: string       // 图片内容(dataURL)或位置
+  imageName: string   // 图片名称
+  imgW: number        // 图片宽度(px)
+  imgH: number        // 图片高度(px)
+  baseWidth: number   // 基准宽度(px)
+  baseHeight: number  // 基准高度(px)
+  showKeyLabel: boolean // 是否在按键坐标上显示对应字母
+  keys: ImageKeyCfg[]
+}
+function hex2rgb(hex: string): [number, number, number] {
+  let h = String(hex || '').replace('#', '').trim()
+  if (h.length === 3) {
+    h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+  }
+  if (h.length > 6) {
+    h = h.substr(0, 6)
+  }
+  if (h.length !== 6) {
+    return [80, 163, 186]
+  }
+  const r = parseInt(h.substr(0, 2), 16)
+  const g = parseInt(h.substr(2, 2), 16)
+  const b = parseInt(h.substr(4, 2), 16)
+  if (isNaN(r) || isNaN(g) || isNaN(b)) {
+    return [80, 163, 186]
+  }
+  return [r, g, b]
+}
+function rgb2hex(r: number, g: number, b: number): string {
+  const to2 = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')
+  return '#' + to2(r) + to2(g) + to2(b)
+}
+// 同色 + 透明度（用于单色模式）
+function heatWithAlpha(hex: string, alpha: number): string {
+  const [r, g, b] = hex2rgb(hex)
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`
+}
+// 两个颜色的线性插值
+function heatMixColor(from: string, to: string, t: number): string {
+  const rate = Math.max(0, Math.min(1, isNaN(t) ? 0 : t))
+  const a = hex2rgb(from)
+  const b = hex2rgb(to)
+  return rgb2hex(a[0] + (b[0] - a[0]) * rate, a[1] + (b[1] - a[1]) * rate, a[2] + (b[2] - a[2]) * rate)
+}
+// 热力图颜色范围：数组首尾两个颜色，直接用于 ECharts visualMap.inRange
+function heatColorRange(dataSetting: any): string[] {
+  const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
+  const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
+  if (Number(dataSetting?.heatColorMode) === 0) {
+    // 单色：同一种颜色，用透明度体现深浅
+    return [heatWithAlpha(from, 0.15), from]
+  }
+  return [from, to]
+}
+// 按数值计算热力条颜色
+function heatBarColor(dataSetting: any, value: number, max: number): string {
+  const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
+  const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
+  const t = max > 0 ? Number(value) / max : 0
+  if (Number(dataSetting?.heatColorMode) === 0) {
+    return heatWithAlpha(from, 0.15 + 0.85 * Math.max(0, Math.min(1, t)))
+  }
+  return heatMixColor(from, to, t)
+}
+// 解析图片键盘配置，格式不合法或图片缺失返回 null
+function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
+  if (json == null || json === '' || json === 'null') {
+    return null
+  }
+  try {
+    const o = typeof json === 'string' ? JSON.parse(json) : json
+    if (!o || !o.image || !Array.isArray(o.keys)) {
+      return null
+    }
+    const imgW = Number(o.imgW)
+    const imgH = Number(o.imgH)
+    if (!(imgW > 0) || !(imgH > 0)) {
+      return null
+    }
+    const keys: ImageKeyCfg[] = []
+    o.keys.forEach((k: any) => {
+      if (!k || k.key == null || k.key === '') return
+      keys.push({
+        key: String(k.key),
+        x: Number(k.x) || 0,
+        y: Number(k.y) || 0,
+        wMul: Number(k.wMul) > 0 ? Number(k.wMul) : 1,
+        hMul: Number(k.hMul) > 0 ? Number(k.hMul) : 1,
+        value: Math.max(0, Math.min(100, Number(k.value) || 0)),
+        blur: Number(k.blur) > 0 ? Number(k.blur) : 0
+      })
+    })
+    return {
+      image: String(o.image),
+      imageName: o.imageName == null ? '' : String(o.imageName),
+      imgW,
+      imgH,
+      baseWidth: Number(o.baseWidth) > 0 ? Number(o.baseWidth) : 20,
+      baseHeight: Number(o.baseHeight) > 0 ? Number(o.baseHeight) : 10,
+      showKeyLabel: o.showKeyLabel === true || o.showKeyLabel === 1 || o.showKeyLabel === '1',
+      keys
+    }
+  } catch (e) {
+    return null
+  }
+}
+// 是否启用了「图片键盘」且配置有效
+function isImageKeyboardActive(dataSetting: any): boolean {
+  if (Number(dataSetting?.heatKeyboardStyle) !== 1) {
+    return false
+  }
+  const cfg = parseImageKeyboard(dataSetting?.heatImageKeyboard)
+  return cfg != null && cfg.keys.length > 0
+}
+// 计算单个热力条的绝对定位样式（按图片百分比自适应缩放）
+// ratio 为当前热力值占最大值的比例，深浅（透明度）由热力值自动计算
+function imageBarStyle(cfg: ImageKeyboardCfg, k: ImageKeyCfg, color: string, ratio: number): any {
+  const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
+  return {
+    left: (k.x / cfg.imgW * 100) + '%',
+    top: (k.y / cfg.imgH * 100) + '%',
+    width: (cfg.baseWidth * k.wMul / cfg.imgW * 100) + '%',
+    height: (cfg.baseHeight * k.hMul / cfg.imgH * 100) + '%',
+    background: color,
+    opacity: 0.35 + 0.6 * t,
+    filter: k.blur > 0 ? `blur(${k.blur}px)` : 'none'
+  }
+}
+// 生成今日/历史页面图片键盘的渲染数据
+function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
+  const result = { active: false, src: '', imgW: 0, imgH: 0, max: 0, bars: [] as any[] }
+  if (!isImageKeyboardActive(dataSetting)) {
+    return result
+  }
+  const cfg = parseImageKeyboard(dataSetting.heatImageKeyboard) as ImageKeyboardCfg
+  result.active = true
+  result.src = cfg.image
+  result.imgW = cfg.imgW
+  result.imgH = cfg.imgH
+  // 统计按键名与图片键盘按键名匹配时忽略大小写（字母尤其重要），
+  // 同时合并统计中仅有大小写差异的同名按键，避免次数丢失
+  const statCount: Record<string, number> = {}
+  Object.keys(keyStatHash || {}).forEach((name: string) => {
+    const v = Number((keyStatHash as any)[name])
+    if (!isFinite(v) || v <= 0) return
+    const lower = name.toLowerCase()
+    statCount[lower] = (statCount[lower] ?? 0) + v
+  })
+  const counts = cfg.keys.map(k => statCount[String(k.key).toLowerCase()] ?? 0)
+  // 色阶上限取实际最大次数，保证真实热力值差异能完整体现
+  const max = Math.max(Math.max(...counts), 10)
+  result.max = max
+  let total = 0
+  counts.forEach(v => { total += v })
+  result.bars = cfg.keys.map((k, i) => {
+    const count = counts[i]
+    const percent = total > 0 ? (count / total * 100).toFixed(2) : '0.00'
+    return {
+      key: k.key,
+      count,
+      percent,
+      // 开启「显示按键」时热力条上显示按键字母，否则显示真实次数；提示内容始终为次数与占比
+      label: cfg.showKeyLabel ? k.key : count,
+      tip: `${k.key}: ${count} (${percent}%)`,
+      style: imageBarStyle(cfg, k, heatBarColor(dataSetting, count, max), count / max)
+    }
+  })
+  return result
+}
+
 export {
   deepCopy, ajax, splitArr, str2Type, setWS, openWS, closeWS, isWSOpen, arrRemove, getHistory, getServer,
   ajaxMulti, setDbSel, getDbSel, mergeMinuteData, mergeDateArrays, mergeStatData, mergeAppMinute, mergeKeyCountByTick,
@@ -1074,5 +1280,8 @@ export {
   dateFormat, timeFormat, addExtListener, removeExtListener, getDbs, minute2Hour, exportToText,
   showFinger, fingerOption, setLangContent, updateFingerMap, updateMouseMap,
   defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap,
-  dbSels
+  dbSels,
+  HEAT_COLOR_FROM, HEAT_COLOR_TO, standardKeyNames,
+  parseImageKeyboard, isImageKeyboardActive, buildImageKeyboardRender, heatColorRange, heatBarColor,
+  heatMixColor, heatWithAlpha, imageBarStyle
 }

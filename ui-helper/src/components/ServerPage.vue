@@ -45,6 +45,7 @@ import {setOpt} from '../leftmenu';
 import { useMessage } from 'naive-ui';
 import { deepCopy,ajax,str2Type, openWS, closeWS
   ,fingerKeyMap,mouseKeyMap,updateFingerMap,updateMouseMap,
+  HEAT_COLOR_FROM, HEAT_COLOR_TO,
  } from '@/common.ts'
 import { useAustinStore } from '@/App.vue'
 
@@ -112,6 +113,12 @@ export default defineComponent({
         data.dataSetting.timelineMergeWindowSec = data.dataSetting.timelineMergeWindowSec??5
         data.dataSetting.fingerKeyMap = data.dataSetting.fingerKeyMap??JSON.stringify(fingerKeyMap,null,2)
         data.dataSetting.mouseKeyMap = data.dataSetting.mouseKeyMap??JSON.stringify(mouseKeyMap,null,2)
+        // 热力键盘（参数键盘/图片键盘）相关默认值
+        data.dataSetting.heatKeyboardStyle = data.dataSetting.heatKeyboardStyle??0
+        data.dataSetting.heatColorMode = data.dataSetting.heatColorMode??1
+        data.dataSetting.heatColorFrom = data.dataSetting.heatColorFrom??HEAT_COLOR_FROM
+        data.dataSetting.heatColorTo = data.dataSetting.heatColorTo??HEAT_COLOR_TO
+        data.dataSetting.heatImageKeyboard = data.dataSetting.heatImageKeyboard??''
         updateFingerMap(data.dataSetting.fingerKeyMap)
         updateMouseMap(data.dataSetting.mouseKeyMap)
 

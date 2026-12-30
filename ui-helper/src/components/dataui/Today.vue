@@ -25,7 +25,17 @@
       <n-alert v-if="!firstUpdate && !wsOk" type="error">{{ contentText.intro177 }}</n-alert>
       <div @click="getClickTime">
         <n-card id="intro86" :title="contentText.intro86 + contentText.intro142 + updateTime">
-          <div id="main1" style="height: 500px; min-width: 800px;width:95%;"></div>
+          <div id="main1" v-show="!imageKeyboard.active" style="height: 500px; min-width: 800px;width:95%;"></div>
+          <div v-if="imageKeyboard.active" class="img-keyboard-wrap">
+            <img class="img-keyboard-bg" :src="imageKeyboard.src" alt="keyboard" />
+            <div v-for="(bar, i) in imageKeyboard.bars" :key="i" class="img-keyboard-bar" :style="bar.style"
+              :title="bar.tip"><span class="img-keyboard-bar-txt">{{ bar.label }}</span></div>
+            <div class="img-keyboard-legend">
+              <span class="img-keyboard-legend-txt">0</span>
+              <div class="img-keyboard-legend-bar" :style="{ background: heatLegendCss }"></div>
+              <span class="img-keyboard-legend-txt">{{ imageKeyboard.max }}</span>
+            </div>
+          </div>
         </n-card>
         <n-card id="intro218" :title="contentText.intro218 + contentText.intro234 + contentText.intro142 + updateTime">
           <template #header-extra>
@@ -111,7 +121,7 @@
 import { useAustinStore } from '../../App.vue'
 import { MinuteType } from '../../myType.d'
 import dayjs from 'dayjs'
-import { defineComponent, onMounted, PropType, ref, computed, h, watch, onUnmounted } from 'vue'
+import { defineComponent, onMounted, PropType, ref, computed, h, watch, onUnmounted, nextTick } from 'vue'
 import { useMessage, NTag, messageDark } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
@@ -133,7 +143,7 @@ import { LabelLayout, UniversalTransition } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import {
   setWS, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax, deepCopy, dateFormat, timeFormat, addExtListener, removeExtListener, exportToText
-  , showFinger, fingerOption, setLangContent, isWSOpen
+  , showFinger, fingerOption, setLangContent, isWSOpen, buildImageKeyboardRender, heatColorRange
 } from '@/common';
 import content from '../../content.js';
 import { setMinuteEcharts, getMinuteOption, appInfoList, showAppDuration } from './Minute';
@@ -449,6 +459,19 @@ export default defineComponent({
     const updateTime = ref('');
     const appListData = ref([]);
     const mouseFinger = ref(Number(localStorage.getItem('mouseFinger') || 1));
+    // 图片键盘渲染数据（配置有效时替代参数键盘热力图）
+    const imageKeyboard = ref<any>({ active: false, src: '', imgW: 0, imgH: 0, max: 0, bars: [] });
+    // 图片键盘下方的热力值范围指示（与参数键盘 visualMap 配色一致）
+    const heatLegendCss = computed(() => {
+      const range = heatColorRange(store.data.dataSetting)
+      return `linear-gradient(90deg, ${range[0]}, ${range[1]})`
+    })
+    // 从图片键盘切回参数键盘时，重新计算图表尺寸（隐藏期间宽度为 0）
+    watch(() => imageKeyboard.value.active, (active) => {
+      if (!active && myChartArr[0]) {
+        nextTick(() => myChartArr[0] && myChartArr[0].resize())
+      }
+    })
     // mouseFinger 变更事件
     function onMouseFingerChange(val: number) {
       localStorage.setItem('mouseFinger', String(val));
@@ -639,6 +662,10 @@ export default defineComponent({
     function showHash(keyStatHash) {
       let keyArr = []  // 已经统计的数据清单
       let allKey = Object.keys(keyStatHash)
+      // 热力图颜色（参数键盘/图片键盘均生效）
+      option.visualMap.inRange = { color: heatColorRange(store.data.dataSetting) }
+      // 图片键盘：配置有效时展示图片热力图
+      imageKeyboard.value = buildImageKeyboardRender(store.data.dataSetting, keyStatHash)
       // tick 和 mouseDistance 不属于按键，排除
       arrRemove(allKey, 'tick');
       arrRemove(allKey, 'mouseDistance');
@@ -700,6 +727,11 @@ export default defineComponent({
         option.visualMap.max = Math.max(arr[3], 10) // 第4个
       }
       option && myChartArr[0].setOption(option);
+      // 图片键盘模式：剩余按键应排除图片键盘上真实展示的按键（不区分大小写）
+      if (imageKeyboard.value.active) {
+        const placed = new Set<string>(imageKeyboard.value.bars.map((b: any) => String(b.key).toUpperCase()))
+        leftKey = allKey.filter((k: string) => !placed.has(String(k).toUpperCase()))
+      }
       // 显示未统计进去的数据 leftKey
       //let leftHash = {};
       /**const appListData0 = [
@@ -897,7 +929,9 @@ export default defineComponent({
       wsOk,
       exportToText,
       mouseFinger,
-      onMouseFingerChange
+      onMouseFingerChange,
+      imageKeyboard,
+      heatLegendCss
     }
   },
 })

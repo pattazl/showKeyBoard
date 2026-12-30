@@ -6,6 +6,7 @@
         <n-anchor-link :title="contentText?.menu?.setting1" @click.prevent="scrollTo('General')" href="#General" />
         <n-anchor-link :title="contentText?.menu?.setting2" @click.prevent="scrollTo('KeyUI')" href="#KeyUI" />
         <n-anchor-link :title="contentText?.menu?.setting3" @click.prevent="scrollTo('StatPara')" href="#StatPara" />
+        <n-anchor-link :title="contentText?.menu?.setting6" @click.prevent="scrollTo('KeyConfig')" href="#KeyConfig" />
         <n-anchor-link :title="contentText?.menu?.setting4" @click.prevent="scrollTo('KeyMap')" href="#KeyMap" />
         <div v-show="Object.keys(diffJsonList).length > 0" class="saveBlink">
           <n-anchor-link :title="contentText?.menu?.setting5" @click.prevent="scrollTo('Save')" href="#Save" />
@@ -531,34 +532,148 @@
               <n-dynamic-input v-model:value="appNameListRef" preset="pair" :key-placeholder="contentText.intro146"
                 :value-placeholder="contentText.intro147" />
             </n-list-item>
-            <n-list-item>{{ contentText.intro99 }}<span class="var-tag">keymap</span><div class="intro" style="white-space: pre-line;">{{
-              contentText.intro100 }}</div>
-              <div class="error"> {{ keyboardDetail }} </div>
+          </n-list>
+        </n-card>
+        <h2 id="KeyConfig">{{ contentText?.menu?.setting6 }}</h2>
+        <n-card :style="myBorder.KeyConfig ? 'border:1px #18a058 solid' : ''">
+          <div class="intro">{{ contentText.intro304 }}</div>
+          <n-list hoverable>
+            <n-list-item>{{ contentText.intro274 }}<span class="var-tag">heatKeyboardStyle</span>
+              <div class="intro">{{ contentText.intro303 }}</div>
               <template #suffix>
-                <n-select v-model:value="dataSetting.keymap" filterable tag :options="keymapsRef"
-                  @update:value="handleUpdateValue" />
-                <n-space>
-                  <n-button type="warning" @click="keyboardApply">{{ contentText?.intro104 }}</n-button>
-                  <n-button type="primary" :disabled="dataSetting.keymap == 'Default'" @click="keyboardSave">{{
-                    keyboardSaveInfo }}</n-button>
-                  <n-button type="error" :disabled="dataSetting.keymap == 'Default'" @click="keyboardDelete">{{
-                    contentText?.intro106 }}</n-button>
-                </n-space>
-                <n-input v-model:value="mapDetailRef" :readonly="dataSetting.keymap == 'Default'" type="textarea"
-                  placeholder="keymap detail" show-count size="medium" rows="10" @blur="handleUpdateDetail" />
+                <n-select v-model:value="dataSetting.heatKeyboardStyle" :options="[
+                  { label: contentText.intro275, value: 0 },
+                  { label: contentText.intro276, value: 1 }]" />
               </template>
             </n-list-item>
-            <div id="main" style="height: 500px; min-width: 800px;width:95%"></div>
-            <div style="display: flex; flex-direction: row; gap: 20px;">
-              <div>
-                <n-list-item>{{ contentText?.intro235 }}</n-list-item>
-                <n-input v-model:value="fingerKeyMapRef" type="textarea" placeholder="fingerKeyMap JSON" show-count
-                  size="medium" rows="8" style="min-width: 450px" />
+            <n-list-item>{{ contentText.intro277 }}<span class="var-tag">heatColorMode</span>
+              <div class="intro">{{ contentText.intro305 }}</div>
+              <template #suffix>
+                <n-space align="center" :wrap="true">
+                  <n-select v-model:value="dataSetting.heatColorMode" style="width: 120px" :options="[
+                    { label: contentText.intro279, value: 1 },
+                    { label: contentText.intro278, value: 0 }]" />
+                  <n-color-picker v-model:value="dataSetting.heatColorFrom" :modes="['hex']" :show-alpha="false"
+                    style="width: 120px" />
+                  <n-color-picker v-if="isParamColorGradient" v-model:value="dataSetting.heatColorTo" :modes="['hex']"
+                    :show-alpha="false" style="width: 120px" />
+                  <div class="heat-color-bar" :style="{ background: heatColorBarCss }"></div>
+                </n-space>
+              </template>
+            </n-list-item>
+            <!-- 参数键盘：数据统计键盘 -->
+            <div v-show="!isImageKeyboardStyle">
+              <n-list-item>{{ contentText.intro99 }}<span class="var-tag">keymap</span><div class="intro" style="white-space: pre-line;">{{
+                contentText.intro100 }}</div>
+                <div class="error"> {{ keyboardDetail }} </div>
+                <template #suffix>
+                  <n-select v-model:value="dataSetting.keymap" filterable tag :options="keymapsRef"
+                    @update:value="handleUpdateValue" />
+                  <n-space>
+                    <n-button type="warning" @click="keyboardApply">{{ contentText?.intro104 }}</n-button>
+                    <n-button type="primary" :disabled="dataSetting.keymap == 'Default'" @click="keyboardSave">{{
+                      keyboardSaveInfo }}</n-button>
+                    <n-button type="error" :disabled="dataSetting.keymap == 'Default'" @click="keyboardDelete">{{
+                      contentText?.intro106 }}</n-button>
+                  </n-space>
+                  <n-input v-model:value="mapDetailRef" :readonly="dataSetting.keymap == 'Default'" type="textarea"
+                    placeholder="keymap detail" show-count size="medium" rows="10" @blur="handleUpdateDetail" />
+                </template>
+              </n-list-item>
+              <div id="main" style="height: 500px; min-width: 800px;width:95%"></div>
+            </div>
+            <!-- 图片键盘 -->
+            <div v-if="isImageKeyboardStyle" class="img-keyboard-editor">
+              <!-- 基准宽度、基准高度、是否显示按键：各占一行，位于选择图片上方 -->
+              <div class="img-param-row">
+                <span class="var-tag">baseWidth</span>
+                <span class="intro">{{ contentText.intro310 }}</span>
+                <n-input-number v-model:value="imageCfg.baseWidth" :min="1" :max="500" :step="1" size="small"
+                  style="width: 120px" />
               </div>
-              <div>
-                <n-list-item>{{ contentText?.intro236 }}</n-list-item>
-                <n-input v-model:value="mouseKeyMapRef" type="textarea" placeholder="mouseKeyMap JSON" show-count
-                  size="medium" rows="8" style="min-width: 300px" />
+              <div class="img-param-row">
+                <span class="var-tag">baseHeight</span>
+                <span class="intro">{{ contentText.intro311 }}</span>
+                <n-input-number v-model:value="imageCfg.baseHeight" :min="1" :max="500" :step="1" size="small"
+                  style="width: 120px" />
+              </div>
+              <div class="img-param-row">
+                <span class="var-tag">showKeyLabel</span>
+                <span class="intro">{{ contentText.intro312 }}：{{ contentText.intro313 }}</span>
+                <n-switch v-model:value="imageCfg.showKeyLabel" :round="false" />
+              </div>
+              <n-space align="center" :wrap="true">
+                <n-button type="info" size="small" @click="pickImage">{{ contentText.intro282 }}</n-button>
+                <n-button v-if="imageCfg.image" size="small" @click="clearImage">{{ contentText.intro283 }}</n-button>
+                <span v-if="imageCfg.image" class="intro">{{ imageCfg.imageName }} ({{ imageCfg.imgW }}×{{ imageCfg.imgH
+                }})</span>
+                <input ref="fileInputRef" type="file" accept="image/*" style="display: none" @change="onFileChange" />
+              </n-space>
+              <div v-if="!imageCfg.image" class="error" style="margin-top: 8px;">{{ contentText.intro284 }}</div>
+              <template v-else>
+                <div class="img-editor-flex">
+                  <div class="img-stage" ref="stageRef" @dragover.prevent @drop.prevent="onDropKey">
+                    <img :src="imageCfg.image" class="img-stage-img" draggable="false" />
+                    <div v-for="(k, i) in imageCfg.keys" :key="k.key" class="img-key-bar" :style="editorBarStyle(k)"
+                      :title="k.key" @mousedown="startMoveKey(i, $event)">
+                      <span class="img-key-bar-txt">{{ k.key }}</span>
+                    </div>
+                  </div>
+                  <div class="img-key-list">
+                    <div class="intro">{{ contentText.intro285 }}</div>
+                    <n-input v-model:value="keySearch" size="small" clearable :placeholder="contentText.intro306"
+                      style="width: 100%; margin: 6px 0;" />
+                    <div class="key-chip-list">
+                      <div v-for="k in filteredKeyList" :key="k" class="key-chip" draggable="true"
+                        @dragstart="onKeyDragStart($event, k)">{{ k }}</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="img-key-config">
+                  <template v-if="imageCfg.keys.length > 0">
+                    <div class="intro">{{ contentText.intro289 }}</div>
+                    <div class="img-key-row img-key-head">
+                      <span>Key</span><span>{{ contentText.intro290 }}</span><span>{{ contentText.intro291 }}</span>
+                      <span>{{ contentText.intro292 }}</span><span>{{ contentText.intro293 }}</span>
+                      <span>{{ contentText.intro294 }}</span><span>{{ contentText.intro298 }}</span><span></span>
+                    </div>
+                    <div v-for="(k, i) in imageCfg.keys" :key="k.key" class="img-key-row">
+                      <span class="img-key-name">{{ k.key }}</span>
+                      <n-input-number v-model:value="k.x" :precision="1" :show-button="false" size="tiny" />
+                      <n-input-number v-model:value="k.y" :precision="1" :show-button="false" size="tiny" />
+                      <n-input-number v-model:value="k.wMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
+                      <n-input-number v-model:value="k.hMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
+                      <n-input-number v-model:value="k.value" :min="0" :max="100" :step="1" size="tiny" />
+                      <n-input-number v-model:value="k.blur" :min="0" :max="30" :step="1" size="tiny" />
+                      <n-button size="tiny" type="error" quaternary :title="contentText.intro307"
+                        @click="removeKey(i)">×</n-button>
+                    </div>
+                  </template>
+                  <!-- 已放置按键的数据内容：与上方 UI 双向同步 -->
+                  <div style="margin-top: 8px;">
+                    <span class="var-tag">keys</span>
+                    <span class="intro" style="margin-left: 6px;">{{ contentText.intro308 }}</span>
+                    <n-input v-model:value="imageKeysJsonRef" type="textarea" show-count size="medium" rows="8"
+                      style="width: 100%; margin-top: 4px;" @focus="imageKeysEditing = true"
+                      @blur="onImageKeysJsonBlur" />
+                    <div class="error" v-if="imageKeysJsonError">{{ imageKeysJsonError }}</div>
+                  </div>
+                </div>
+              </template>
+            </div>
+            <!-- 手指按键映射，与键盘配置分开 -->
+            <div class="setting-group finger-map-group">
+              <div style="display: flex; flex-direction: row; gap: 20px; flex-wrap: wrap;">
+                <div>
+                  <n-list-item>{{ contentText?.intro235 }}<span class="var-tag">fingerKeyMap</span></n-list-item>
+                  <n-input v-model:value="fingerKeyMapRef" type="textarea" placeholder="fingerKeyMap JSON" show-count
+                    size="medium" rows="8" style="min-width: 450px" />
+                </div>
+                <div>
+                  <n-list-item>{{ contentText?.intro236 }}<span class="var-tag">mouseKeyMap</span></n-list-item>
+                  <n-input v-model:value="mouseKeyMapRef" type="textarea" placeholder="mouseKeyMap JSON" show-count
+                    size="medium" rows="8" style="min-width: 300px" />
+                </div>
               </div>
             </div>
           </n-list>
@@ -590,7 +705,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, onMounted, PropType, ref, computed, watch, Ref } from 'vue'
+import { defineComponent, onMounted, PropType, ref, computed, watch, Ref, nextTick } from 'vue'
 import { useMessage, useDialog } from 'naive-ui';
 import content from '../../content.js';
 import mapping from '../../mapping.js';
@@ -600,6 +715,8 @@ import { useAustinStore } from '../../App.vue'
 import {
   deepCopy, ajax, str2Type, splitArr, updateFingerMap, updateMouseMap
   , defaultFingerKeyNames, defaultMouseKeyNames, defaultFingerKeyMap, defaultMouseKeyMap
+  , standardKeyNames, parseImageKeyboard, heatColorRange, heatBarColor, heatWithAlpha, imageBarStyle
+  , HEAT_COLOR_FROM, HEAT_COLOR_TO
 } from '@/common.ts'
 import CodeDiff from './CodeDiff.vue'
 
@@ -736,6 +853,56 @@ function KVListTo(arr: Array<any>) {
   return keyList
 }
 
+// 新建空的图片键盘配置
+function createEmptyImageCfg() {
+  return {
+    image: '',
+    imageName: '',
+    imgW: 0,
+    imgH: 0,
+    baseWidth: 20,
+    baseHeight: 10,
+    showKeyLabel: false,
+    keys: [] as any[]
+  }
+}
+
+// 图片键盘差异摘要：差异对比中不展示图片内容本身，但保留按键数据便于对比
+function imageKeyboardSummary(val: any) {
+  const cfg = parseImageKeyboard(val)
+  if (cfg == null) return ''
+  const keyDesc = cfg.keys.map(k => `${k.key} x:${k.x} y:${k.y} w:${k.wMul} h:${k.hMul} v:${k.value}`
+    + (k.blur > 0 ? ` blur:${k.blur}` : '')).join('; ')
+  return `${cfg.imageName || '-'} ${cfg.imgW}x${cfg.imgH} base:${cfg.baseWidth}x${cfg.baseHeight} label:${cfg.showKeyLabel ? 1 : 0}`
+    + (keyDesc ? ` | ${keyDesc}` : '')
+}
+
+// 规范并校验已放置按键的数据内容，返回 null 表示格式不合法
+function normalizeImageKeys(arr: any[]) {
+  const keys: any[] = []
+  const seen = new Set<string>()
+  for (const item of arr) {
+    if (!item || typeof item !== 'object' || item.key == null || String(item.key) === '') {
+      return null
+    }
+    const key = String(item.key)
+    if (seen.has(key)) {
+      return null
+    }
+    seen.add(key)
+    keys.push({
+      key,
+      x: Number(item.x) || 0,
+      y: Number(item.y) || 0,
+      wMul: Number(item.wMul) > 0 ? Number(item.wMul) : 1,
+      hMul: Number(item.hMul) > 0 ? Number(item.hMul) : 1,
+      value: Math.max(0, Math.min(100, Number(item.value) || 0)),
+      blur: Number(item.blur) > 0 ? Number(item.blur) : 0
+    })
+  }
+  return keys
+}
+
 // 获取不同节点的差异数据
 function getDiffHash(hash/*out */, hash1, hash2, named, contentText) {
   let oldArr = []
@@ -802,8 +969,226 @@ export default defineComponent({
     const guiTextColorRef = ref('')    // 颜色需要额外处理
     const ctrlBgcolorRef = ref('')    // 颜色需要额外处理
     const ctrlTextColorRef = ref('')    // 颜色需要额外处理
+    // 图片键盘编辑器状态
+    const imageCfg = ref<any>(createEmptyImageCfg())
+    const keySearch = ref('')
+    const imageKeysJsonRef = ref('[]')      // 已放置按键的数据内容
+    const imageKeysEditing = ref(false)     // 数据内容是否正在编辑
+    const imageKeysJsonError = ref('')
+    const fileInputRef = ref<HTMLInputElement | null>(null)
+    const stageRef = ref<HTMLDivElement | null>(null)
 
     let IPlinks = []   // IP地址清单
+
+    // ==================== 键盘配置（参数键盘 / 图片键盘）====================
+    // 是否使用图片键盘
+    const isImageKeyboardStyle = computed(() => Number(dataSetting.value.heatKeyboardStyle) === 1)
+    // 是否使用彩色渐变（否则为单色）
+    const isParamColorGradient = computed(() => Number(dataSetting.value.heatColorMode) !== 0)
+    // 颜色条预览
+    const heatColorBarCss = computed(() => {
+      const from = dataSetting.value.heatColorFrom || HEAT_COLOR_FROM
+      const to = dataSetting.value.heatColorTo || HEAT_COLOR_TO
+      if (!isParamColorGradient.value) {
+        return `linear-gradient(90deg, ${heatWithAlpha(from, 0.15)}, ${from})`
+      }
+      return `linear-gradient(90deg, ${from}, ${to})`
+    })
+    // 可放置的按键清单：已放置的按键从清单中移除
+    const filteredKeyList = computed(() => {
+      const placed = new Set<string>(imageCfg.value.keys.map((k: any) => k.key))
+      const search = keySearch.value.trim().toLowerCase()
+      return standardKeyNames.filter(k => !placed.has(k)
+        && (search === '' || k.toLowerCase().indexOf(search) > -1))
+    })
+    // 设置界面中图片上热力条的预览样式
+    function editorBarStyle(k: any) {
+      const cfg = imageCfg.value
+      if (!cfg.imgW || !cfg.imgH) {
+        return {}
+      }
+      const value = Math.max(0, Math.min(100, Number(k.value) || 0))
+      return imageBarStyle(cfg, k, heatBarColor(dataSetting.value, value, 100), value / 100)
+    }
+    // 选择本地图片
+    function pickImage() {
+      fileInputRef.value?.click()
+    }
+    // 清除已选择的图片
+    function clearImage() {
+      myDialog.warning({
+        title: contentText.value.intro283,
+        content: contentText.value.intro300,
+        positiveText: contentText.value.intro109,
+        negativeText: contentText.value.intro110,
+        onPositiveClick: () => {
+          imageCfg.value = createEmptyImageCfg()
+        }
+      })
+    }
+    function onFileChange(ev: Event) {
+      const input = ev.target as HTMLInputElement
+      const file = input.files && input.files[0]
+      input.value = ''  // 允许重复选择同一文件
+      if (!file) return
+      const doLoad = () => loadImageFile(file)
+      if (imageCfg.value.image && imageCfg.value.keys.length > 0) {
+        myDialog.warning({
+          title: contentText.value.intro282,
+          content: contentText.value.intro300,
+          positiveText: contentText.value.intro109,
+          negativeText: contentText.value.intro110,
+          onPositiveClick: doLoad
+        })
+      } else {
+        doLoad()
+      }
+    }
+    // 读取图片并压缩为 dataURL，保存图片内容与基准尺寸
+    function loadImageFile(file: File) {
+      const reader = new FileReader()
+      reader.onload = () => {
+        const img = new Image()
+        img.onload = () => {
+          const maxW = 1200
+          const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1
+          const w = Math.max(1, Math.round(img.naturalWidth * scale))
+          const h = Math.max(1, Math.round(img.naturalHeight * scale))
+          const canvas = document.createElement('canvas')
+          canvas.width = w
+          canvas.height = h
+          const ctx = canvas.getContext('2d')
+          if (ctx == null) {
+            message.error(contentText.value.intro302)
+            return
+          }
+          ctx.drawImage(img, 0, 0, w, h)
+          let dataUrl = canvas.toDataURL('image/webp', 0.88)
+          if (dataUrl.indexOf('data:image/webp') !== 0) {
+            dataUrl = canvas.toDataURL('image/png')
+          }
+          imageCfg.value = {
+            image: dataUrl,
+            imageName: file.name,
+            imgW: w,
+            imgH: h,
+            baseWidth: imageCfg.value.baseWidth || 20,
+            baseHeight: imageCfg.value.baseHeight || 10,
+            keys: []
+          }
+        }
+        img.onerror = () => message.error(contentText.value.intro302)
+        img.src = reader.result as string
+      }
+      reader.onerror = () => message.error(contentText.value.intro302)
+      reader.readAsDataURL(file)
+    }
+    // 拖拽按键开始
+    function onKeyDragStart(ev: DragEvent, key: string) {
+      ev.dataTransfer?.setData('text/plain', key)
+      if (ev.dataTransfer) {
+        ev.dataTransfer.effectAllowed = 'copy'
+      }
+    }
+    // 拖拽按键到图片上放置，记录相对图片的坐标
+    function onDropKey(ev: DragEvent) {
+      const key = ev.dataTransfer?.getData('text/plain')
+      const stage = stageRef.value
+      if (!key || !stage || standardKeyNames.indexOf(key) < 0) return
+      if (imageCfg.value.keys.some((k: any) => k.key === key)) {
+        message.warning(contentText.value.intro301)
+        return
+      }
+      const cfg = imageCfg.value
+      const rect = stage.getBoundingClientRect()
+      if (!cfg.imgW || !cfg.imgH || rect.width <= 0 || rect.height <= 0) return
+      const x = (ev.clientX - rect.left) / rect.width * cfg.imgW
+      const y = (ev.clientY - rect.top) / rect.height * cfg.imgH
+      cfg.keys.push({
+        key,
+        x: Math.round(Math.max(0, Math.min(cfg.imgW, x)) * 10) / 10,
+        y: Math.round(Math.max(0, Math.min(cfg.imgH, y)) * 10) / 10,
+        wMul: 1,
+        hMul: 1,
+        value: Math.floor(Math.random() * 101),  // 默认 0-100 随机热力值
+        blur: 0
+      })
+    }
+    // 拖动已放置的按键调整位置
+    function startMoveKey(index: number, ev: MouseEvent) {
+      ev.preventDefault()
+      const stage = stageRef.value
+      const cfg = imageCfg.value
+      if (!stage || !cfg.imgW || !cfg.imgH) return
+      const k = cfg.keys[index]
+      if (k == null) return
+      const rect = stage.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const startX = ev.clientX, startY = ev.clientY
+      const origX = k.x, origY = k.y
+      const sx = cfg.imgW / rect.width
+      const sy = cfg.imgH / rect.height
+      const onMove = (e: MouseEvent) => {
+        k.x = Math.round(Math.max(0, Math.min(cfg.imgW, origX + (e.clientX - startX) * sx)) * 10) / 10
+        k.y = Math.round(Math.max(0, Math.min(cfg.imgH, origY + (e.clientY - startY) * sy)) * 10) / 10
+      }
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove)
+        window.removeEventListener('mouseup', onUp)
+      }
+      window.addEventListener('mousemove', onMove)
+      window.addEventListener('mouseup', onUp)
+    }
+    // 移除已放置的按键
+    function removeKey(index: number) {
+      imageCfg.value.keys.splice(index, 1)
+    }
+    // 序列化图片键盘配置：未选择图片时返回空串，避免产生无意义的差异
+    function serializeImageCfg() {
+      const v = imageCfg.value
+      if (!v.image && (!v.keys || v.keys.length === 0)) {
+        return ''
+      }
+      return JSON.stringify(v)
+    }
+    // 图片键盘配置变化时同步到 dataSetting，保存时写入数据库
+    watch(imageCfg, () => {
+      if (dataSetting.value == null) return
+      const str = serializeImageCfg()
+      if (str !== (dataSetting.value.heatImageKeyboard ?? '')) {
+        dataSetting.value.heatImageKeyboard = str
+      }
+    }, { deep: true })
+    // 已放置按键的数据内容 <-> UI 双向同步：UI 改动刷新数据内容
+    watch(() => imageCfg.value.keys, (keys) => {
+      if (imageKeysEditing.value) return  // 正在编辑数据内容时不覆盖用户输入
+      imageKeysJsonRef.value = JSON.stringify(keys, null, 2)
+    }, { deep: true, immediate: true })
+    // 数据内容改动同步回 UI（失焦时规范化显示）
+    watch(imageKeysJsonRef, (str) => {
+      if (!imageKeysEditing.value) return
+      try {
+        const arr = JSON.parse(str)
+        if (!Array.isArray(arr)) {
+          imageKeysJsonError.value = contentText.value.intro309
+          return
+        }
+        const keys = normalizeImageKeys(arr)
+        if (keys == null) {
+          imageKeysJsonError.value = contentText.value.intro309
+          return
+        }
+        imageKeysJsonError.value = ''
+        imageCfg.value.keys = keys
+      } catch (e) {
+        imageKeysJsonError.value = contentText.value.intro309 + ': ' + (e as Error).message
+      }
+    })
+    // 数据内容失焦：结束编辑并用最新数据规范化显示
+    function onImageKeysJsonBlur() {
+      imageKeysEditing.value = false
+      imageKeysJsonRef.value = JSON.stringify(imageCfg.value.keys, null, 2)
+    }
 
     let chartDom, myChart
     console.log('setup')
@@ -823,6 +1208,18 @@ export default defineComponent({
       // 加载 fingerKeyMap 和 mouseKeyMap 配置
       fingerKeyMapRef.value = data.dataSetting.fingerKeyMap;
       mouseKeyMapRef.value = data.dataSetting.mouseKeyMap;
+      // 加载图片键盘配置
+      const imgCfg = parseImageKeyboard(data.dataSetting.heatImageKeyboard);
+      imageCfg.value = imgCfg == null ? createEmptyImageCfg() : {
+        image: imgCfg.image,
+        imageName: imgCfg.imageName,
+        imgW: imgCfg.imgW,
+        imgH: imgCfg.imgH,
+        baseWidth: imgCfg.baseWidth,
+        baseHeight: imgCfg.baseHeight,
+        showKeyLabel: imgCfg.showKeyLabel,
+        keys: imgCfg.keys
+      };
 
       let sinfo = data.infoPC?.screen; // [{Left:0, Top:0, Right:100, Bottom:200},{Left:0, Top:0, Right:100, Bottom:200}]
       if (sinfo == null) {
@@ -952,10 +1349,41 @@ export default defineComponent({
         validateFingerMouseMap()
       }
     })
-    onMounted(() => {
+    // 键盘预览图表懒初始化：图片键盘模式下容器隐藏，切回参数键盘时再创建
+    function initKeyboardChart() {      if (isImageKeyboardStyle.value) return
       chartDom = document.getElementById('main');
-      myChart = echarts.init(chartDom);
-      // 更新键盘图和数据
+      if (chartDom == null) return
+      if (myChart == null) {
+        myChart = echarts.init(chartDom);
+      } else {
+        myChart.resize()
+      }
+      if (mapDetailRef.value) {
+        handleUpdateDetail()
+      }
+    }
+    // 热力颜色变化时刷新预览图表
+    function applyHeatColorToChart() {
+      option.visualMap.inRange = { color: heatColorRange(dataSetting.value) }
+      if (myChart) {
+        myChart.setOption(option)
+      }
+    }
+    watch([() => dataSetting.value.heatColorMode, () => dataSetting.value.heatColorFrom,
+      () => dataSetting.value.heatColorTo], () => {
+      applyHeatColorToChart()
+    })
+    watch(isImageKeyboardStyle, (val) => {
+      if (!val) {
+        nextTick(() => initKeyboardChart())
+      }
+    })
+    onMounted(() => {
+      // 参数键盘需要初始化预览图表；图片键盘模式稍后切回时再创建
+      if (!isImageKeyboardStyle.value) {
+        initKeyboardChart()
+      }
+      // 更新键盘图和数据（无图表时只更新文本定义）
       handleUpdateValue(store.data.dataSetting.keymap)
       // 进行屏幕界面模拟演示
       if (screenInfo.value.length > 1) {
@@ -971,6 +1399,7 @@ export default defineComponent({
       General: true,
       KeyUI: false,
       StatPara: false,
+      KeyConfig: false,
       KeyMap: false,
       Save: false,
     })
@@ -1032,6 +1461,8 @@ export default defineComponent({
           let keyList = KVListTo(keyMappingRef.value);
           dataSetting.value.appNameList = JSON.stringify(KVListTo(appNameListRef.value), null, 2);
           config.common.preAppNameList = JSON.stringify(KVListTo(preAppNameListRef.value), null, 2);
+          // 同步图片键盘配置（图片位置、基准尺寸、按键坐标与倍数等）到 dataSetting
+          dataSetting.value.heatImageKeyboard = serializeImageCfg();
           // 需要将数据保存给服务器
           console.log('setPara')
           const saving = message.loading(contentText.value.intro75, { duration: 0 })
@@ -1097,7 +1528,22 @@ export default defineComponent({
       // 对比 config.common ，config.dialog ,store.preData.keyList
       getDiffHash(hash, data.config.common, predata.config.common, contentText.value.menu?.setting1, contentText.value)
       getDiffHash(hash, data.config.dialog, predata.config.dialog, contentText.value.menu?.setting2, contentText.value)
-      getDiffHash(hash, dataSetting.value, predata.dataSetting, contentText.value.menu?.setting3, contentText.value)
+      // dataSetting 中的热力键盘参数单独归入「键盘配置」，图片内容只展示摘要避免差异面板过大
+      const heatKeys = ['heatKeyboardStyle', 'heatColorMode', 'heatColorFrom', 'heatColorTo', 'heatImageKeyboard']
+      const dsNow: any = {}, dsPre: any = {}
+      for (const k in dataSetting.value) {
+        if (heatKeys.indexOf(k) < 0) dsNow[k] = dataSetting.value[k]
+      }
+      for (const k in (predata.dataSetting ?? {})) {
+        if (heatKeys.indexOf(k) < 0) dsPre[k] = predata.dataSetting[k]
+      }
+      const heatNow: any = {}, heatPre: any = {}
+      heatKeys.forEach(k => {
+        heatNow[k] = k === 'heatImageKeyboard' ? imageKeyboardSummary(dataSetting.value[k]) : dataSetting.value[k]
+        heatPre[k] = k === 'heatImageKeyboard' ? imageKeyboardSummary(predata.dataSetting?.[k]) : predata.dataSetting?.[k]
+      })
+      getDiffHash(hash, dsNow, dsPre, contentText.value.menu?.setting3, contentText.value)
+      getDiffHash(hash, heatNow, heatPre, contentText.value.menu?.setting6, contentText.value)
       //getDiffHash(hash,config.common,predata.config.common,contentText.value.menu?.setting3)
       getDiffHash(hash, JSON.stringify(keyList, null, 2), JSON.stringify(predata.keyList, null, 2), contentText.value.menu?.setting4, contentText.value)
       return hash
@@ -1210,7 +1656,11 @@ export default defineComponent({
         // 将val 数据全部放到数组中，同于统计 max值
         return [item[0], item[1], val];
       })
-      option && myChart.setOption(option);
+      // 热力颜色（参数键盘/图片键盘均生效）
+      option.visualMap.inRange = { color: heatColorRange(dataSetting.value) }
+      if (myChart) {
+        myChart.setOption(option)
+      }
     }
     // 将当前键盘应用到统计中
     function keyboardApply() {
@@ -1317,6 +1767,27 @@ export default defineComponent({
       openNewKeyPage,
       fingerKeyMapRef,
       mouseKeyMapRef,
+      // 键盘配置（图片键盘）
+      isImageKeyboardStyle,
+      isParamColorGradient,
+      heatColorBarCss,
+      filteredKeyList,
+      imageCfg,
+      keySearch,
+      imageKeysJsonRef,
+      imageKeysEditing,
+      imageKeysJsonError,
+      fileInputRef,
+      stageRef,
+      editorBarStyle,
+      pickImage,
+      clearImage,
+      onFileChange,
+      onKeyDragStart,
+      onDropKey,
+      startMoveKey,
+      removeKey,
+      onImageKeysJsonBlur,
     }
   },
 })
@@ -1346,6 +1817,124 @@ export default defineComponent({
 :global(.dark) .setting-subgroup {
   border-left-color: rgba(200, 200, 200, 0.4);
   background: rgba(255, 255, 255, 0.04);
+}
+
+/* ===== 键盘配置：热力颜色条与图片键盘编辑器 ===== */
+.heat-color-bar {
+  width: 180px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(128, 128, 128, 0.35);
+}
+.img-keyboard-editor {
+  padding: 8px 0 4px 0;
+}
+/* 基准宽度、基准高度、是否显示按键：每项单独一行 */
+.img-param-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+}
+.img-editor-flex {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+.img-stage {
+  position: relative;
+  flex: 0 0 auto;
+  max-width: 62%;
+  border: 1px dashed rgba(128, 128, 128, 0.45);
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(128, 128, 128, 0.06);
+}
+.img-stage-img {
+  display: block;
+  max-width: 100%;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.img-key-bar {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: move;
+  overflow: hidden;
+  min-width: 4px;
+  min-height: 3px;
+  box-sizing: border-box;
+}
+.img-key-bar-txt {
+  font-size: 10px;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.img-key-list {
+  flex: 1 1 auto;
+  min-width: 220px;
+}
+.key-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 4px;
+}
+.key-chip {
+  padding: 2px 8px;
+  font-size: 13px;
+  border: 1px solid rgba(128, 128, 128, 0.4);
+  border-radius: 4px;
+  cursor: grab;
+  user-select: none;
+  background: rgba(128, 128, 128, 0.08);
+}
+.key-chip:active {
+  cursor: grabbing;
+}
+.img-key-config {
+  margin-top: 12px;
+}
+.img-key-row {
+  display: grid;
+  grid-template-columns: 80px 78px 78px 90px 90px 100px 90px 40px;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 0;
+  border-bottom: 1px dashed rgba(128, 128, 128, 0.2);
+}
+.img-key-head {
+  font-size: 12px;
+  color: #2080f0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+}
+.img-key-name {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.img-key-row .n-input-number,
+.img-key-row .n-select {
+  width: 100%;
+}
+.finger-map-group {
+  margin-top: 16px;
+  border-top: 1px solid rgba(128, 128, 128, 0.3);
+  padding-top: 8px;
 }
 </style>
 <style>
