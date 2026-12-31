@@ -1112,7 +1112,7 @@ export default defineComponent({
         y: Math.round(Math.max(0, Math.min(cfg.imgH, y)) * 10) / 10,
         wMul: 1,
         hMul: 1,
-        value: Math.floor(Math.random() * 101),  // 默认 0-100 随机热力值
+        value: Math.floor(Math.random() * 70) + 20,  // 默认 20-90 随机热力值
         blur: 0
       })
     }

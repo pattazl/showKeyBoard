@@ -1265,7 +1265,7 @@ function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
       count,
       percent,
       // 开启「显示按键」时热力条上显示按键字母，否则显示真实次数；提示内容始终为次数与占比
-      label: cfg.showKeyLabel ? k.key : count,
+      label: cfg.showKeyLabel ? k.key : '', //count 不显示次数,
       tip: `${k.key}: ${count} (${percent}%)`,
       style: imageBarStyle(cfg, k, heatBarColor(dataSetting, count, max), count / max)
     }
