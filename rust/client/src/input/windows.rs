@@ -58,6 +58,16 @@ static KEY_DOWN_BITS: [AtomicU64; 4] = [
 /// 鼠标按下位图：bit0 左键 / bit1 右键 / bit2 中键 / bit3 X1 / bit4 X2
 static MOUSE_DOWN_BITS: AtomicU32 = AtomicU32::new(0);
 
+/// 每个键在「当前按下状态下」累计的其他按键 down 事件次数。
+///
+/// 卡住检测：真实物理上不可能按住一个键同时按 10 次其他键。若某个键的 up 事件
+/// 丢失（被前置钩子吞掉、VK 不一致、注入事件只发 down），位图会一直停在「按下」，
+/// 键盘示意图随之无法隐藏。这里在每次其他按键 down 时递增对应计数，超过阈值
+/// （10）即判定为卡住，强制清掉该键的位图位。
+static KEY_DOWN_TICKS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+/// 卡住自动释放阈值：持续按下期间累计超过此次数其他按键事件即强制释放
+const STUCK_THRESHOLD: u32 = 10;
+
 fn set_key_down(vk: u32, down: bool) {
     let idx = (vk >> 6) as usize;
     if idx >= KEY_DOWN_BITS.len() {
@@ -65,9 +75,77 @@ fn set_key_down(vk: u32, down: bool) {
     }
     let mask = 1u64 << (vk & 63);
     if down {
+        // 新按下的键：重置它的计数（如果之前未按下则是 fresh start）
+        let was_down = KEY_DOWN_BITS[idx].load(Ordering::Relaxed) & mask != 0;
+        if !was_down && (vk as usize) < 256 {
+            KEY_DOWN_TICKS[vk as usize].store(0, Ordering::Relaxed);
+        }
         KEY_DOWN_BITS[idx].fetch_or(mask, Ordering::Relaxed);
     } else {
         KEY_DOWN_BITS[idx].fetch_and(!mask, Ordering::Relaxed);
+        if (vk as usize) < 256 {
+            KEY_DOWN_TICKS[vk as usize].store(0, Ordering::Relaxed);
+        }
+    }
+}
+
+/// 在每次新按键 down 事件到达时调用：
+/// 对所有当前处于按下状态的其他键递增计数，超过阈值的强制释放。
+///
+/// 真实物理上不可能按住一个键同时按 10 次其他键；若某个键的 up 事件丢失，
+/// 位图会一直停在「按下」，键盘示意图随之无法隐藏。这里在每次其他按键 down 时
+/// 检测并强制释放卡住的键。
+///
+/// 参数 `current_vk`：刚 down 的那个键，其计数刚被重置，需跳过不递增。
+///
+/// 为避免误释放合法按住的修饰键（如 Shift+输入），超过阈值时再用
+/// GetAsyncKeyState 做一次权威校验：物理上确实已抬起的键才强制释放，
+/// 物理上仍按住的键保留（刷新计数，下一轮重新计数）。
+fn detect_and_release_stuck(current_vk: u32) {
+    // 遍历位图中所有按下的键（通常只有 0-3 个：用户同时按住的修饰键）
+    for (idx, word) in KEY_DOWN_BITS.iter().enumerate() {
+        let mut bits = word.load(Ordering::Relaxed);
+        if bits == 0 {
+            continue;
+        }
+        let mut release_mask = 0u64;
+        let mut rest = bits;
+        while rest != 0 {
+            let bit = rest.trailing_zeros();
+            rest &= rest - 1;
+            let vk = (idx as u32) * 64 + bit;
+            if vk == current_vk {
+                continue; // 刚按下的键，跳过不计入
+            }
+            if (vk as usize) >= 256 {
+                continue;
+            }
+            // 递增计数：该键在「按下状态下」又经历了一次其他按键 down
+            let ticks = KEY_DOWN_TICKS[vk as usize].fetch_add(1, Ordering::Relaxed) + 1;
+            if ticks > STUCK_THRESHOLD {
+                // 二次校验：用 GetAsyncKeyState 确认该键物理上是否真的已抬起
+                // （合法按住修饰键时物理上仍 down，不释放；up 事件丢失的键物理上已 up，释放）
+                let physically_down = unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+                if physically_down {
+                    // 合法按住：重置计数，避免后续持续触发校验
+                    KEY_DOWN_TICKS[vk as usize].store(0, Ordering::Relaxed);
+                } else {
+                    // 卡住（up 事件丢失）：强制清掉该键位图位
+                    release_mask |= 1u64 << bit;
+                    KEY_DOWN_TICKS[vk as usize].store(0, Ordering::Relaxed);
+                }
+            }
+        }
+        if release_mask != 0 {
+            // CAS 清除卡住的位（钩子线程可能同时更新，失败时按最新值重试一次）
+            match word.compare_exchange(bits, bits & !release_mask, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => {}
+                Err(current) => {
+                    word.fetch_and(!release_mask, Ordering::Relaxed);
+                    let _ = current;
+                }
+            }
+        }
     }
 }
 
@@ -214,6 +292,9 @@ fn consume_events(shared: Arc<Shared>, rx: Receiver<HookEvent>) {
                 // 即使该键被 skipShow/skipRecord 等过滤掉也要有按下反馈
                 set_key_down(vk, down);
                 if down {
+                    // 卡住检测：其他按键 down 时检查是否有键持续按下过久（up 事件丢失）
+                    // 真实物理上不可能按住一个键同时按 10 次其他键，超过即强制释放
+                    detect_and_release_stuck(vk);
                     handle_key(&shared, vk, extended, injected);
                 } else {
                     reset_key_repeat(vk);
