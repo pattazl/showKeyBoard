@@ -1112,6 +1112,8 @@ interface ImageKeyboardCfg {
   baseWidth: number   // 基准宽度(px，原图像素)，默认 30
   baseHeight: number  // 基准高度(px，原图像素)，默认 30
   showKeyLabel: boolean // 是否在按键坐标上显示对应字母
+  blurEffect: string  // 模糊特效：gauss 高斯模糊 / radial 径向渐变
+  blurValue: number   // 统一模糊度(px)，按键单独设置的模糊度优先
   keys: ImageKeyCfg[]
 }
 function hex2rgb(hex: string): [number, number, number] {
@@ -1214,6 +1216,9 @@ function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
       baseWidth: Number(o.baseWidth) > 0 ? Number(o.baseWidth) : 30,
       baseHeight: Number(o.baseHeight) > 0 ? Number(o.baseHeight) : 30,
       showKeyLabel: o.showKeyLabel === true || o.showKeyLabel === 1 || o.showKeyLabel === '1',
+      // 模糊特效：gauss 高斯模糊（默认，兼容旧配置）/ radial 径向渐变
+      blurEffect: o.blurEffect === 'radial' ? 'radial' : 'gauss',
+      blurValue: Number(o.blurValue) > 0 ? Number(o.blurValue) : 0,
       keys
     }
   } catch (e) {
@@ -1228,19 +1233,36 @@ function isImageKeyboardActive(dataSetting: any): boolean {
   const cfg = parseImageKeyboard(dataSetting?.heatImageKeyboard)
   return cfg != null && cfg.keys.length > 0
 }
+// 给颜色附加透明度：支持 #hex 与 rgb()/rgba() 两种输入
+function colorWithAlpha(color: string, alpha: number): string {
+  const c = String(color || '')
+  const m = c.match(/rgba?\(([^)]+)\)/)
+  if (m != null) {
+    const parts = m[1].split(',').map(s => s.trim())
+    return `rgba(${parts[0]},${parts[1]},${parts[2]},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`
+  }
+  const [r, g, b] = hex2rgb(c)
+  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`
+}
 // 计算单个热力条的绝对定位样式（按图片百分比自适应缩放）
 // 坐标以原图真实像素为基准，换算成百分比后与图片是否被压缩无关
 // ratio 为当前热力值占最大值的比例，深浅（透明度）由热力值自动计算
+// 模糊特效由整体配置决定（高斯模糊 / 径向渐变），按键的 blur 优先于统一模糊度
 function imageBarStyle(cfg: ImageKeyboardCfg, k: ImageKeyCfg, color: string, ratio: number): any {
   const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
+  const blur = Number(k.blur) > 0 ? Number(k.blur) : (Number(cfg.blurValue) || 0)
+  const radial = cfg.blurEffect === 'radial' && blur > 0
   return {
     left: (k.x / cfg.origW * 100) + '%',
     top: (k.y / cfg.origH * 100) + '%',
     width: (cfg.baseWidth * k.wMul / cfg.origW * 100) + '%',
     height: (cfg.baseHeight * k.hMul / cfg.origH * 100) + '%',
-    background: color,
+    // 径向渐变：颜色从中心向外淡出，模糊度作为渐变半径
+    background: radial
+      ? `radial-gradient(circle ${blur}px at 50% 50%, ${colorWithAlpha(color, 1)}, ${colorWithAlpha(color, 0)})`
+      : color,
     opacity: 0.35 + 0.6 * t,
-    filter: k.blur > 0 ? `blur(${k.blur}px)` : 'none'
+    filter: (!radial && blur > 0) ? `blur(${blur}px)` : 'none'
   }
 }
 // 生成今日/历史页面图片键盘的渲染数据

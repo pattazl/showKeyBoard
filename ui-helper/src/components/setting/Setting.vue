@@ -602,8 +602,23 @@
                 <span class="intro">{{ contentText.intro312 }}：{{ contentText.intro313 }}</span>
                 <n-switch v-model:value="imageCfg.showKeyLabel" :round="false" />
               </div>
+              <div class="img-param-row">
+                <span class="var-tag">blurEffect</span>
+                <span class="intro">{{ contentText.intro315 }}</span>
+                <n-select v-model:value="imageCfg.blurEffect" size="small" style="width: 160px" :options="blurEffectOptions" />
+              </div>
+              <div class="img-param-row">
+                <span class="var-tag">blurValue</span>
+                <span class="intro">{{ contentText.intro316 }}</span>
+                <n-input-number v-model:value="imageCfg.blurValue" :min="0" :max="120" :step="1" size="small"
+                  style="width: 120px" />
+              </div>
               <n-space align="center" :wrap="true">
                 <n-button type="info" size="small" @click="pickImage">{{ contentText.intro282 }}</n-button>
+                <!-- 内置模板：一键套用内置键盘图片与按键坐标 -->
+                <span class="intro">{{ contentText.intro319 }}</span>
+                <n-button v-for="tpl in demoTemplates" :key="tpl.id" size="small"
+                  @click="applyDemoTemplate(tpl)">{{ tpl.name }}</n-button>
                 <n-button v-if="imageCfg.image" size="small" @click="clearImage">{{ contentText.intro283 }}</n-button>
                 <span v-if="imageCfg.image" class="intro">{{ imageCfg.imageName }} ({{ imageSizeText }})</span>
                 <input ref="fileInputRef" type="file" accept="image/*" style="display: none" @change="onFileChange" />
@@ -644,10 +659,10 @@
                         <span class="img-key-name">{{ item.k.key }}</span>
                         <n-input-number v-model:value="item.k.x" :precision="1" :show-button="false" size="tiny" />
                         <n-input-number v-model:value="item.k.y" :precision="1" :show-button="false" size="tiny" />
-                        <n-input-number v-model:value="item.k.wMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
-                        <n-input-number v-model:value="item.k.hMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
+                        <n-input-number v-model:value="item.k.wMul" :min="0.1" :max="20" :step="0.25" size="tiny" />
+                        <n-input-number v-model:value="item.k.hMul" :min="0.1" :max="20" :step="0.25" size="tiny" />
                         <n-input-number v-model:value="item.k.value" :min="0" :max="100" :step="1" size="tiny" />
-                        <n-input-number v-model:value="item.k.blur" :min="0" :max="30" :step="1" size="tiny" />
+                        <n-input-number v-model:value="item.k.blur" :min="0" :max="120" :step="1" size="tiny" />
                         <n-button size="tiny" type="error" quaternary :title="contentText.intro307"
                           @click="removeKey(item.index)">×</n-button>
                       </div>
@@ -656,8 +671,12 @@
                   </template>
                   <!-- 已放置按键的数据内容：与上方 UI 双向同步 -->
                   <div style="margin-top: 8px;">
-                    <span class="var-tag">baseWidth / baseHeight / keys</span>
+                    <span class="var-tag">baseWidth / baseHeight / blurEffect / blurValue / keys</span>
                     <span class="intro" style="margin-left: 6px;">{{ contentText.intro308 }}</span>
+                    <!-- 下载 AI 生成按键 JSON 的说明文档 -->
+                    <n-button text type="primary" style="margin-left: 6px;"
+                      @click="downloadSkillMd">skill.md</n-button>
+                    <span class="intro">{{ contentText.intro322 }}</span>
                     <n-input v-model:value="imageKeysJsonRef" type="textarea" show-count size="medium" rows="8"
                       style="width: 100%; margin-top: 4px;" @focus="imageKeysEditing = true"
                       @blur="onImageKeysJsonBlur" />
@@ -724,6 +743,13 @@ import {
   , HEAT_COLOR_FROM, HEAT_COLOR_TO
 } from '@/common.ts'
 import CodeDiff from './CodeDiff.vue'
+// 内置图片键盘模板：图片与按键 JSON 一并打包进静态资源
+import macDemoImg from '@/res/demo/mac.webp'
+import macDemoJson from '@/res/demo/mac-keyboard-1200.json'
+import fullDemoImg from '@/res/demo/full.webp'
+import fullDemoJson from '@/res/demo/full-keyboard.json'
+// AI 生成按键 JSON 的说明文档（提供下载）
+import skillMdText from '@/res/demo/skill.md?raw'
 
 import * as echarts from 'echarts/core';
 // 引入柱状图图表，图表后缀都为 Chart
@@ -870,6 +896,8 @@ function createEmptyImageCfg() {
     baseWidth: 30,
     baseHeight: 30,
     showKeyLabel: false,
+    blurEffect: 'gauss',
+    blurValue: 0,
     keys: [] as any[]
   }
 }
@@ -888,6 +916,7 @@ function imageKeyboardSummary(val: any) {
   const keyDesc = cfg.keys.map(k => `${k.key} x:${k.x} y:${k.y} w:${k.wMul} h:${k.hMul} v:${k.value}`
     + (k.blur > 0 ? ` blur:${k.blur}` : '')).join('; ')
   return `${cfg.imageName || '-'} ${cfg.imgW}x${cfg.imgH} base:${cfg.baseWidth}x${cfg.baseHeight} label:${cfg.showKeyLabel ? 1 : 0}`
+    + ` blur:${cfg.blurEffect}/${cfg.blurValue}`
     + (keyDesc ? ` | ${keyDesc}` : '')
 }
 
@@ -1025,6 +1054,16 @@ export default defineComponent({
         .map((k: any, index: number) => ({ k, index }))
         .filter((item: any) => set.indexOf(item.k.key) > -1)
     })
+    // 内置图片键盘模板（图片 + 按键 JSON 打包在静态资源中）
+    const demoTemplates = computed(() => [
+      { id: 'mac', imageName: 'mac.webp', name: contentText.value.intro320, src: macDemoImg, data: macDemoJson },
+      { id: 'full', imageName: 'full.webp', name: contentText.value.intro321, src: fullDemoImg, data: fullDemoJson }
+    ])
+    // 模糊特效下拉选项
+    const blurEffectOptions = computed(() => [
+      { label: contentText.value.intro317, value: 'gauss' },
+      { label: contentText.value.intro318, value: 'radial' }
+    ])
     // 可放置的按键清单：已放置的按键从清单中移除
     const filteredKeyList = computed(() => {
       const placed = new Set<string>(imageCfg.value.keys.map((k: any) => k.key))
@@ -1080,47 +1119,92 @@ export default defineComponent({
         doLoad()
       }
     }
-    // 读取图片并压缩为 dataURL，保存图片内容与基准尺寸
+    // 把图片元素压缩为 dataURL 并写入配置（加载本地图片与内置模板共用）
+    function loadImageElement(img: HTMLImageElement, imageName: string) {
+      const maxW = 1200
+      const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1
+      const w = Math.max(1, Math.round(img.naturalWidth * scale))
+      const h = Math.max(1, Math.round(img.naturalHeight * scale))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (ctx == null) {
+        message.error(contentText.value.intro302)
+        return
+      }
+      ctx.drawImage(img, 0, 0, w, h)
+      let dataUrl = canvas.toDataURL('image/webp', 0.88)
+      if (dataUrl.indexOf('data:image/webp') !== 0) {
+        dataUrl = canvas.toDataURL('image/png')
+      }
+      imageCfg.value = {
+        image: dataUrl,
+        imageName,
+        imgW: w,
+        imgH: h,
+        // 按键坐标统一使用原图真实像素，展示时再按百分比换算到压缩后的图片上
+        origW: img.naturalWidth,
+        origH: img.naturalHeight,
+        baseWidth: imageCfg.value.baseWidth || 30,
+        baseHeight: imageCfg.value.baseHeight || 30,
+        blurEffect: imageCfg.value.blurEffect || 'gauss',
+        blurValue: imageCfg.value.blurValue || 0,
+        keys: []
+      }
+    }
+    // 读取本地图片并压缩为 dataURL，保存图片内容与基准尺寸
     function loadImageFile(file: File) {
       const reader = new FileReader()
       reader.onload = () => {
         const img = new Image()
-        img.onload = () => {
-          const maxW = 1200
-          const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1
-          const w = Math.max(1, Math.round(img.naturalWidth * scale))
-          const h = Math.max(1, Math.round(img.naturalHeight * scale))
-          const canvas = document.createElement('canvas')
-          canvas.width = w
-          canvas.height = h
-          const ctx = canvas.getContext('2d')
-          if (ctx == null) {
-            message.error(contentText.value.intro302)
-            return
-          }
-          ctx.drawImage(img, 0, 0, w, h)
-          let dataUrl = canvas.toDataURL('image/webp', 0.88)
-          if (dataUrl.indexOf('data:image/webp') !== 0) {
-            dataUrl = canvas.toDataURL('image/png')
-          }
-          imageCfg.value = {
-            image: dataUrl,
-            imageName: file.name,
-            imgW: w,
-            imgH: h,
-            // 按键坐标统一使用原图真实像素，展示时再按百分比换算到压缩后的图片上
-            origW: img.naturalWidth,
-            origH: img.naturalHeight,
-            baseWidth: imageCfg.value.baseWidth || 30,
-            baseHeight: imageCfg.value.baseHeight || 30,
-            keys: []
-          }
-        }
+        img.onload = () => loadImageElement(img, file.name)
         img.onerror = () => message.error(contentText.value.intro302)
         img.src = reader.result as string
       }
       reader.onerror = () => message.error(contentText.value.intro302)
       reader.readAsDataURL(file)
+    }
+    // 套用内置模板：载入内置图片并覆盖为模板的按键数据
+    function applyDemoTemplate(tpl: any) {
+      const doLoad = () => {
+        const img = new Image()
+        img.onload = () => {
+          loadImageElement(img, tpl.imageName)
+          const data: any = tpl.data || {}
+          if (Number(data.baseWidth) > 0) {
+            imageCfg.value.baseWidth = Number(data.baseWidth)
+          }
+          if (Number(data.baseHeight) > 0) {
+            imageCfg.value.baseHeight = Number(data.baseHeight)
+          }
+          imageCfg.value.keys = normalizeImageKeys(data.keys) ?? []
+          selectedKeys.value = []
+        }
+        img.onerror = () => message.error(contentText.value.intro302)
+        img.src = tpl.src
+      }
+      if (imageCfg.value.image && imageCfg.value.keys.length > 0) {
+        myDialog.warning({
+          title: contentText.value.intro282,
+          content: contentText.value.intro300,
+          positiveText: contentText.value.intro109,
+          negativeText: contentText.value.intro110,
+          onPositiveClick: doLoad
+        })
+      } else {
+        doLoad()
+      }
+    }
+    // 下载 skill.md：说明可用 AI 按图片生成按键 JSON
+    function downloadSkillMd() {
+      const blob = new Blob([skillMdText], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'skill.md'
+      a.click()
+      URL.revokeObjectURL(url)
     }
     // 拖拽按键开始
     function onKeyDragStart(ev: DragEvent, key: string) {
@@ -1256,16 +1340,19 @@ export default defineComponent({
         dataSetting.value.heatImageKeyboard = str
       }
     }, { deep: true })
-    // 按键数据内容：基准宽度、基准高度与按键数组一并输出，与保存的配置结构一致
+    // 按键数据内容：基准宽度、基准高度、模糊特效与按键数组一并输出，与保存的配置结构一致
     function serializeKeysJson() {
       return JSON.stringify({
         baseWidth: imageCfg.value.baseWidth,
         baseHeight: imageCfg.value.baseHeight,
+        blurEffect: imageCfg.value.blurEffect,
+        blurValue: imageCfg.value.blurValue,
         keys: imageCfg.value.keys
       }, null, 2)
     }
     // 已放置按键的数据内容 <-> UI 双向同步：UI 改动刷新数据内容
-    watch(() => [imageCfg.value.baseWidth, imageCfg.value.baseHeight, imageCfg.value.keys], () => {
+    watch(() => [imageCfg.value.baseWidth, imageCfg.value.baseHeight, imageCfg.value.blurEffect,
+    imageCfg.value.blurValue, imageCfg.value.keys], () => {
       if (imageKeysEditing.value) return  // 正在编辑数据内容时不覆盖用户输入
       imageKeysJsonRef.value = serializeKeysJson()
     }, { deep: true, immediate: true })
@@ -1290,8 +1377,13 @@ export default defineComponent({
         if (!Array.isArray(data)) {
           const bw = Number(data.baseWidth)
           const bh = Number(data.baseHeight)
+          const bv = Number(data.blurValue)
           if (bw > 0) imageCfg.value.baseWidth = bw
           if (bh > 0) imageCfg.value.baseHeight = bh
+          if (bv >= 0 && data.blurValue !== undefined) imageCfg.value.blurValue = bv
+          if (data.blurEffect === 'gauss' || data.blurEffect === 'radial') {
+            imageCfg.value.blurEffect = data.blurEffect
+          }
         }
       } catch (e) {
         imageKeysJsonError.value = contentText.value.intro309 + ': ' + (e as Error).message
@@ -1333,6 +1425,8 @@ export default defineComponent({
         baseWidth: imgCfg.baseWidth,
         baseHeight: imgCfg.baseHeight,
         showKeyLabel: imgCfg.showKeyLabel,
+        blurEffect: imgCfg.blurEffect,
+        blurValue: imgCfg.blurValue,
         keys: imgCfg.keys
       };
 
@@ -1893,6 +1987,10 @@ export default defineComponent({
       heatColorBarCss,
       filteredKeyList,
       selectedKeyRows,
+      blurEffectOptions,
+      demoTemplates,
+      applyDemoTemplate,
+      downloadSkillMd,
       imageCfg,
       imageSizeText,
       selectedKeys,
