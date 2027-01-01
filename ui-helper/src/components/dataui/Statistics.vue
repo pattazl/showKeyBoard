@@ -63,7 +63,7 @@
 <script lang="ts">
 import { useAustinStore } from '../../App.vue'
 import dayjs from 'dayjs'
-import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch } from 'vue'
+import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, h, watch, nextTick } from 'vue'
 import { useMessage, NTag, NTooltip } from 'naive-ui'
 // 引入 echarts 核心模块，核心模块提供了 echarts 使用必须要的接口。
 import * as echarts from 'echarts/core';
@@ -93,7 +93,7 @@ echarts.use([
 	CalendarComponent
 ]);
 
-import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour, mergeDateArrays, mergeStatData, mergeAppMinute } from '@/common';
+import { arrRemove, getHistory, ajax, railStyle, deepCopy, appPath2Name, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, minute2Hour, mergeDateArrays, mergeStatData, mergeAppMinute, scrollToModule } from '@/common';
 import content from '../../content.js';
 // 大数值格式化函数：转换为万/百万/亿单位
 function formatLargeNumber(value) {
@@ -611,6 +611,8 @@ export default defineComponent({
 			dbsOption.value = dbs
 			selectedDbs.value = ['']
 			changeDb([''])
+			// 进入页面后默认定位到第一个子模块，不沿用上个页面的滚动位置
+			nextTick(() => setTimeout(() => scrollToModule('intro114'), 100))
 		});
 		onUnmounted(() => {
 			// 页面切换时释放图表实例与全局引用，避免 resize 访问已销毁实例、内存持续增长

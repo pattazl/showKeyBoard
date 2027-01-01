@@ -605,17 +605,18 @@
               <n-space align="center" :wrap="true">
                 <n-button type="info" size="small" @click="pickImage">{{ contentText.intro282 }}</n-button>
                 <n-button v-if="imageCfg.image" size="small" @click="clearImage">{{ contentText.intro283 }}</n-button>
-                <span v-if="imageCfg.image" class="intro">{{ imageCfg.imageName }} ({{ imageCfg.imgW }}×{{ imageCfg.imgH
-                }})</span>
+                <span v-if="imageCfg.image" class="intro">{{ imageCfg.imageName }} ({{ imageSizeText }})</span>
                 <input ref="fileInputRef" type="file" accept="image/*" style="display: none" @change="onFileChange" />
               </n-space>
               <div v-if="!imageCfg.image" class="error" style="margin-top: 8px;">{{ contentText.intro284 }}</div>
               <template v-else>
                 <div class="img-editor-flex">
                   <div class="img-stage" ref="stageRef" @dragover.prevent @drop.prevent="onDropKey">
-                    <img ref="imgRef" :src="imageCfg.image" class="img-stage-img" draggable="false" />
-                    <div v-for="(k, i) in imageCfg.keys" :key="k.key" class="img-key-bar" :style="editorBarStyle(k)"
-                      :title="k.key" @mousedown="startMoveKey(i, $event)">
+                    <img ref="imgRef" :src="imageCfg.image" class="img-stage-img" draggable="false"
+                      @click="selectedKeys = []" />
+                    <div v-for="(k, i) in imageCfg.keys" :key="k.key"
+                      :class="['img-key-bar', selectedKeys.indexOf(k.key) > -1 ? 'img-key-bar-active' : '']"
+                      :style="editorBarStyle(k)" :title="keyBarTip(k)" @mousedown="startMoveKey(i, $event)">
                       <span class="img-key-bar-txt">{{ k.key }}</span>
                     </div>
                   </div>
@@ -632,26 +633,30 @@
                 <div class="img-key-config">
                   <template v-if="imageCfg.keys.length > 0">
                     <div class="intro">{{ contentText.intro289 }}</div>
-                    <div class="img-key-row img-key-head">
-                      <span>Key</span><span>{{ contentText.intro290 }}</span><span>{{ contentText.intro291 }}</span>
-                      <span>{{ contentText.intro292 }}</span><span>{{ contentText.intro293 }}</span>
-                      <span>{{ contentText.intro294 }}</span><span>{{ contentText.intro298 }}</span><span></span>
-                    </div>
-                    <div v-for="(k, i) in imageCfg.keys" :key="k.key" class="img-key-row">
-                      <span class="img-key-name">{{ k.key }}</span>
-                      <n-input-number v-model:value="k.x" :precision="1" :show-button="false" size="tiny" />
-                      <n-input-number v-model:value="k.y" :precision="1" :show-button="false" size="tiny" />
-                      <n-input-number v-model:value="k.wMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
-                      <n-input-number v-model:value="k.hMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
-                      <n-input-number v-model:value="k.value" :min="0" :max="100" :step="1" size="tiny" />
-                      <n-input-number v-model:value="k.blur" :min="0" :max="30" :step="1" size="tiny" />
-                      <n-button size="tiny" type="error" quaternary :title="contentText.intro307"
-                        @click="removeKey(i)">×</n-button>
-                    </div>
+                    <!-- 仅显示当前选中的按键，未选中时给出提示；JSON 中始终保留全部按键 -->
+                    <template v-if="selectedKeyRows.length > 0">
+                      <div class="img-key-row img-key-head">
+                        <span>Key</span><span>{{ contentText.intro290 }}</span><span>{{ contentText.intro291 }}</span>
+                        <span>{{ contentText.intro292 }}</span><span>{{ contentText.intro293 }}</span>
+                        <span>{{ contentText.intro294 }}</span><span>{{ contentText.intro298 }}</span><span></span>
+                      </div>
+                      <div v-for="item in selectedKeyRows" :key="item.k.key" class="img-key-row">
+                        <span class="img-key-name">{{ item.k.key }}</span>
+                        <n-input-number v-model:value="item.k.x" :precision="1" :show-button="false" size="tiny" />
+                        <n-input-number v-model:value="item.k.y" :precision="1" :show-button="false" size="tiny" />
+                        <n-input-number v-model:value="item.k.wMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
+                        <n-input-number v-model:value="item.k.hMul" :min="0.1" :max="20" :step="0.1" size="tiny" />
+                        <n-input-number v-model:value="item.k.value" :min="0" :max="100" :step="1" size="tiny" />
+                        <n-input-number v-model:value="item.k.blur" :min="0" :max="30" :step="1" size="tiny" />
+                        <n-button size="tiny" type="error" quaternary :title="contentText.intro307"
+                          @click="removeKey(item.index)">×</n-button>
+                      </div>
+                    </template>
+                    <div v-else class="intro">{{ contentText.intro314 }}</div>
                   </template>
                   <!-- 已放置按键的数据内容：与上方 UI 双向同步 -->
                   <div style="margin-top: 8px;">
-                    <span class="var-tag">keys</span>
+                    <span class="var-tag">baseWidth / baseHeight / keys</span>
                     <span class="intro" style="margin-left: 6px;">{{ contentText.intro308 }}</span>
                     <n-input v-model:value="imageKeysJsonRef" type="textarea" show-count size="medium" rows="8"
                       style="width: 100%; margin-top: 4px;" @focus="imageKeysEditing = true"
@@ -705,7 +710,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, onMounted, PropType, ref, computed, watch, Ref, nextTick } from 'vue'
+import { defineComponent, onMounted, onUnmounted, PropType, ref, computed, watch, Ref, nextTick } from 'vue'
 import { useMessage, useDialog } from 'naive-ui';
 import content from '../../content.js';
 import mapping from '../../mapping.js';
@@ -860,10 +865,19 @@ function createEmptyImageCfg() {
     imageName: '',
     imgW: 0,
     imgH: 0,
-    baseWidth: 20,
-    baseHeight: 10,
+    origW: 0,
+    origH: 0,
+    baseWidth: 30,
+    baseHeight: 30,
     showKeyLabel: false,
     keys: [] as any[]
+  }
+}
+// 按键坐标基准尺寸：优先使用原图真实尺寸（图片可能被压缩保存）
+function imageRefSize(cfg: any) {
+  return {
+    w: Number(cfg.origW) > 0 ? Number(cfg.origW) : Number(cfg.imgW) || 0,
+    h: Number(cfg.origH) > 0 ? Number(cfg.origH) : Number(cfg.imgH) || 0
   }
 }
 
@@ -971,6 +985,7 @@ export default defineComponent({
     const ctrlTextColorRef = ref('')    // 颜色需要额外处理
     // 图片键盘编辑器状态
     const imageCfg = ref<any>(createEmptyImageCfg())
+    const selectedKeys = ref<string[]>([])   // 当前选中的按键（Shift 可多选，选中后可一起拖动或用方向键微调）
     const keySearch = ref('')
     const imageKeysJsonRef = ref('[]')      // 已放置按键的数据内容
     const imageKeysEditing = ref(false)     // 数据内容是否正在编辑
@@ -995,6 +1010,21 @@ export default defineComponent({
       }
       return `linear-gradient(90deg, ${from}, ${to})`
     })
+    // 图片尺寸说明：图片被压缩保存时同时展示原图尺寸（按键坐标的原图基准）
+    const imageSizeText = computed(() => {
+      const cfg = imageCfg.value
+      if (!cfg.origW || !cfg.origH || (cfg.origW === cfg.imgW && cfg.origH === cfg.imgH)) {
+        return `${cfg.imgW}×${cfg.imgH}`
+      }
+      return `${cfg.origW}×${cfg.origH} → ${cfg.imgW}×${cfg.imgH}`
+    })
+    // 已放置按键配置列表：只列出当前选中的按键（JSON 中始终保留全部按键）
+    const selectedKeyRows = computed(() => {
+      const set = selectedKeys.value
+      return imageCfg.value.keys
+        .map((k: any, index: number) => ({ k, index }))
+        .filter((item: any) => set.indexOf(item.k.key) > -1)
+    })
     // 可放置的按键清单：已放置的按键从清单中移除
     const filteredKeyList = computed(() => {
       const placed = new Set<string>(imageCfg.value.keys.map((k: any) => k.key))
@@ -1002,14 +1032,19 @@ export default defineComponent({
       return standardKeyNames.filter(k => !placed.has(k)
         && (search === '' || k.toLowerCase().indexOf(search) > -1))
     })
+    // 鼠标悬停按键时显示的坐标信息，数值与下方配置表格、按键数据 JSON 保持一致
+    function keyBarTip(k: any) {
+      return `${k.key}  x:${k.x} y:${k.y} wMul:${k.wMul} hMul:${k.hMul}`
+    }
     // 设置界面中图片上热力条的预览样式
     function editorBarStyle(k: any) {
       const cfg = imageCfg.value
-      if (!cfg.imgW || !cfg.imgH) {
+      const ref = imageRefSize(cfg)
+      if (!ref.w || !ref.h) {
         return {}
       }
       const value = Math.max(0, Math.min(100, Number(k.value) || 0))
-      return imageBarStyle(cfg, k, heatBarColor(dataSetting.value, value, 100), value / 100)
+      return imageBarStyle({ ...cfg, origW: ref.w, origH: ref.h }, k, heatBarColor(dataSetting.value, value, 100), value / 100)
     }
     // 选择本地图片
     function pickImage() {
@@ -1073,8 +1108,11 @@ export default defineComponent({
             imageName: file.name,
             imgW: w,
             imgH: h,
-            baseWidth: imageCfg.value.baseWidth || 20,
-            baseHeight: imageCfg.value.baseHeight || 10,
+            // 按键坐标统一使用原图真实像素，展示时再按百分比换算到压缩后的图片上
+            origW: img.naturalWidth,
+            origH: img.naturalHeight,
+            baseWidth: imageCfg.value.baseWidth || 30,
+            baseHeight: imageCfg.value.baseHeight || 30,
             keys: []
           }
         }
@@ -1103,36 +1141,63 @@ export default defineComponent({
       }
       const cfg = imageCfg.value
       const rect = target.getBoundingClientRect()
-      if (!cfg.imgW || !cfg.imgH || rect.width <= 0 || rect.height <= 0) return
-      const x = (ev.clientX - rect.left) / rect.width * cfg.imgW
-      const y = (ev.clientY - rect.top) / rect.height * cfg.imgH
+      const ref = imageRefSize(cfg)
+      if (!ref.w || !ref.h || rect.width <= 0 || rect.height <= 0) return
+      // 鼠标位置换算成原图真实像素坐标
+      const x = (ev.clientX - rect.left) / rect.width * ref.w
+      const y = (ev.clientY - rect.top) / rect.height * ref.h
       cfg.keys.push({
         key,
-        x: Math.round(Math.max(0, Math.min(cfg.imgW, x)) * 10) / 10,
-        y: Math.round(Math.max(0, Math.min(cfg.imgH, y)) * 10) / 10,
+        x: Math.round(Math.max(0, Math.min(ref.w, x)) * 10) / 10,
+        y: Math.round(Math.max(0, Math.min(ref.h, y)) * 10) / 10,
         wMul: 1,
         hMul: 1,
         value: Math.floor(Math.random() * 70) + 20,  // 默认 20-90 随机热力值
         blur: 0
       })
+      // 新放置的按键自动选中，可直接用方向键微调
+      selectedKeys.value = [key]
     }
-    // 拖动已放置的按键调整位置
+    // 拖动已放置的按键调整位置：Shift+点击可多选，选中多个时一起移动
     function startMoveKey(index: number, ev: MouseEvent) {
       ev.preventDefault()
       const target = imgRef.value ?? stageRef.value
       const cfg = imageCfg.value
-      if (!target || !cfg.imgW || !cfg.imgH) return
+      const ref = imageRefSize(cfg)
+      if (!target || !ref.w || !ref.h) return
       const k = cfg.keys[index]
       if (k == null) return
+      // Shift+点击：在该按键上增减选中状态；普通点击：未选中时改为只选它
+      if (ev.shiftKey) {
+        if (selectedKeys.value.indexOf(k.key) > -1) {
+          selectedKeys.value = selectedKeys.value.filter(item => item !== k.key)
+          return  // 取消选中时不触发拖动
+        }
+        selectedKeys.value = [...selectedKeys.value, k.key]
+      } else if (selectedKeys.value.indexOf(k.key) < 0) {
+        selectedKeys.value = [k.key]
+      }
+      // 结束输入框焦点，避免方向键被输入框占用
+      const active = document.activeElement as HTMLElement | null
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+        active.blur()
+      }
       const rect = target.getBoundingClientRect()
       if (rect.width <= 0 || rect.height <= 0) return
       const startX = ev.clientX, startY = ev.clientY
-      const origX = k.x, origY = k.y
-      const sx = cfg.imgW / rect.width
-      const sy = cfg.imgH / rect.height
+      // 参与拖动的按键及其起始坐标（多选时整组一起移动）
+      const moving = cfg.keys.filter((item: any) => selectedKeys.value.indexOf(item.key) > -1)
+        .map((item: any) => ({ key: item, x: Number(item.x) || 0, y: Number(item.y) || 0 }))
+      // 显示尺寸换算到原图真实像素
+      const sx = ref.w / rect.width
+      const sy = ref.h / rect.height
       const onMove = (e: MouseEvent) => {
-        k.x = Math.round(Math.max(0, Math.min(cfg.imgW, origX + (e.clientX - startX) * sx)) * 10) / 10
-        k.y = Math.round(Math.max(0, Math.min(cfg.imgH, origY + (e.clientY - startY) * sy)) * 10) / 10
+        const dx = (e.clientX - startX) * sx
+        const dy = (e.clientY - startY) * sy
+        moving.forEach(p => {
+          p.key.x = Math.round(Math.max(0, Math.min(ref.w, p.x + dx)) * 10) / 10
+          p.key.y = Math.round(Math.max(0, Math.min(ref.h, p.y + dy)) * 10) / 10
+        })
       }
       const onUp = () => {
         window.removeEventListener('mousemove', onMove)
@@ -1143,7 +1208,37 @@ export default defineComponent({
     }
     // 移除已放置的按键
     function removeKey(index: number) {
+      const k = imageCfg.value.keys[index]
+      if (k != null) {
+        selectedKeys.value = selectedKeys.value.filter(item => item !== k.key)
+      }
       imageCfg.value.keys.splice(index, 1)
+    }
+    // 选中按键的方向键微调：方向键移动 1px，按住 Shift 移动 10px（单位为原图像素），多选时一起移动
+    function onImageKeyKeydown(e: KeyboardEvent) {
+      if (selectedKeys.value.length === 0) return
+      if (e.key === 'Escape') {
+        selectedKeys.value = []
+        return
+      }
+      const dirs: Record<string, number[]> = {
+        ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]
+      }
+      const dir = dirs[e.key]
+      if (dir == null) return
+      // 输入框内的方向键用于编辑数值，不参与按键位置移动
+      const el = e.target as HTMLElement | null
+      if (el != null && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      const moving = imageCfg.value.keys.filter((item: any) => selectedKeys.value.indexOf(item.key) > -1)
+      if (moving.length === 0) return
+      const size = imageRefSize(imageCfg.value)
+      if (!size.w || !size.h) return
+      e.preventDefault()
+      const step = e.shiftKey ? 10 : 1
+      moving.forEach((k: any) => {
+        k.x = Math.round(Math.max(0, Math.min(size.w, Number(k.x) + dir[0] * step)) * 10) / 10
+        k.y = Math.round(Math.max(0, Math.min(size.h, Number(k.y) + dir[1] * step)) * 10) / 10
+      })
     }
     // 序列化图片键盘配置：未选择图片时返回空串，避免产生无意义的差异
     function serializeImageCfg() {
@@ -1161,17 +1256,27 @@ export default defineComponent({
         dataSetting.value.heatImageKeyboard = str
       }
     }, { deep: true })
+    // 按键数据内容：基准宽度、基准高度与按键数组一并输出，与保存的配置结构一致
+    function serializeKeysJson() {
+      return JSON.stringify({
+        baseWidth: imageCfg.value.baseWidth,
+        baseHeight: imageCfg.value.baseHeight,
+        keys: imageCfg.value.keys
+      }, null, 2)
+    }
     // 已放置按键的数据内容 <-> UI 双向同步：UI 改动刷新数据内容
-    watch(() => imageCfg.value.keys, (keys) => {
+    watch(() => [imageCfg.value.baseWidth, imageCfg.value.baseHeight, imageCfg.value.keys], () => {
       if (imageKeysEditing.value) return  // 正在编辑数据内容时不覆盖用户输入
-      imageKeysJsonRef.value = JSON.stringify(keys, null, 2)
+      imageKeysJsonRef.value = serializeKeysJson()
     }, { deep: true, immediate: true })
     // 数据内容改动同步回 UI（失焦时规范化显示）
     watch(imageKeysJsonRef, (str) => {
       if (!imageKeysEditing.value) return
       try {
-        const arr = JSON.parse(str)
-        if (!Array.isArray(arr)) {
+        const data = JSON.parse(str)
+        // 兼容旧格式：仅按键数组时只更新按键
+        const arr = Array.isArray(data) ? data : (data && Array.isArray(data.keys) ? data.keys : null)
+        if (arr == null) {
           imageKeysJsonError.value = contentText.value.intro309
           return
         }
@@ -1182,6 +1287,12 @@ export default defineComponent({
         }
         imageKeysJsonError.value = ''
         imageCfg.value.keys = keys
+        if (!Array.isArray(data)) {
+          const bw = Number(data.baseWidth)
+          const bh = Number(data.baseHeight)
+          if (bw > 0) imageCfg.value.baseWidth = bw
+          if (bh > 0) imageCfg.value.baseHeight = bh
+        }
       } catch (e) {
         imageKeysJsonError.value = contentText.value.intro309 + ': ' + (e as Error).message
       }
@@ -1189,7 +1300,7 @@ export default defineComponent({
     // 数据内容失焦：结束编辑并用最新数据规范化显示
     function onImageKeysJsonBlur() {
       imageKeysEditing.value = false
-      imageKeysJsonRef.value = JSON.stringify(imageCfg.value.keys, null, 2)
+      imageKeysJsonRef.value = serializeKeysJson()
     }
 
     let chartDom, myChart
@@ -1217,6 +1328,8 @@ export default defineComponent({
         imageName: imgCfg.imageName,
         imgW: imgCfg.imgW,
         imgH: imgCfg.imgH,
+        origW: imgCfg.origW,
+        origH: imgCfg.origH,
         baseWidth: imgCfg.baseWidth,
         baseHeight: imgCfg.baseHeight,
         showKeyLabel: imgCfg.showKeyLabel,
@@ -1381,6 +1494,8 @@ export default defineComponent({
       }
     })
     onMounted(() => {
+      // 选中按键后用方向键微调位置
+      window.addEventListener('keydown', onImageKeyKeydown)
       // 参数键盘需要初始化预览图表；图片键盘模式稍后切回时再创建
       if (!isImageKeyboardStyle.value) {
         initKeyboardChart()
@@ -1395,6 +1510,9 @@ export default defineComponent({
         }, 100);
 
       }
+    })
+    onUnmounted(() => {
+      window.removeEventListener('keydown', onImageKeyKeydown)
     })
     //let preAnchor = null
     let myBorder = ref({
@@ -1774,7 +1892,10 @@ export default defineComponent({
       isParamColorGradient,
       heatColorBarCss,
       filteredKeyList,
+      selectedKeyRows,
       imageCfg,
+      imageSizeText,
+      selectedKeys,
       keySearch,
       imageKeysJsonRef,
       imageKeysEditing,
@@ -1783,6 +1904,7 @@ export default defineComponent({
       stageRef,
       imgRef,
       editorBarStyle,
+      keyBarTip,
       pickImage,
       clearImage,
       onFileChange,
@@ -1872,6 +1994,11 @@ export default defineComponent({
   min-width: 4px;
   min-height: 3px;
   box-sizing: border-box;
+}
+/* 选中的按键：高亮边框，Shift+点击可多选，可用方向键或拖动一起移动 */
+.img-key-bar-active {
+  z-index: 3;
+  box-shadow: 0 0 0 2px #18a058, inset 0 0 0 1px rgba(255, 255, 255, 0.9);
 }
 .img-key-bar-txt {
   font-size: 10px;

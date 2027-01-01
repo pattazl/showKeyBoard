@@ -32,11 +32,7 @@
               <div v-for="(bar, i) in imageKeyboard.bars" :key="i" class="img-keyboard-bar" :style="bar.style"
                 :title="bar.tip"><span class="img-keyboard-bar-txt">{{ bar.label }}</span></div>
             </div>
-            <div class="img-keyboard-legend">
-              <span class="img-keyboard-legend-txt">0</span>
-              <div class="img-keyboard-legend-bar" :style="{ background: heatLegendCss }"></div>
-              <span class="img-keyboard-legend-txt">{{ imageKeyboard.max }}</span>
-            </div>
+            <ImageKeyboardLegend v-model:range="imgRange" :max="imageKeyboard.max" :background="heatLegendCss" />
           </div>
         </n-card>
         <n-card id="intro218" :title="contentText.intro218 + contentText.intro234 + contentText.intro142 + updateTime">
@@ -145,7 +141,8 @@ import { LabelLayout, UniversalTransition } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import {
   setWS, arrRemove, getHistory, showLeftKey, railStyle, showAppChart, appPath2Name, closeWS, ajax, deepCopy, dateFormat, timeFormat, addExtListener, removeExtListener, exportToText
-  , showFinger, fingerOption, setLangContent, isWSOpen, buildImageKeyboardRender, heatColorRange
+  , showFinger, fingerOption, setLangContent, isWSOpen, buildImageKeyboardRender, applyImageRange, heatColorRange
+  , scrollToModule
 } from '@/common';
 import content from '../../content.js';
 import { setMinuteEcharts, getMinuteOption, appInfoList, showAppDuration } from './Minute';
@@ -462,11 +459,17 @@ export default defineComponent({
     const appListData = ref([]);
     const mouseFinger = ref(Number(localStorage.getItem('mouseFinger') || 1));
     // 图片键盘渲染数据（配置有效时替代参数键盘热力图）
-    const imageKeyboard = ref<any>({ active: false, src: '', imgW: 0, imgH: 0, max: 0, bars: [] });
+    const imageKeyboard = ref<any>({ active: false, src: '', imgW: 0, imgH: 0, max: 0, range: { min: 0, max: 0 }, bars: [] });
+    // 图片键盘热力值范围（可在下方热力条上拖动调节，超出范围的按最小/最大颜色显示）
+    const imgRange = ref<{ min: number, max: number }>({ min: 0, max: 0 });
     // 图片键盘下方的热力值范围指示（与参数键盘 visualMap 配色一致）
     const heatLegendCss = computed(() => {
       const range = heatColorRange(store.data.dataSetting)
       return `linear-gradient(90deg, ${range[0]}, ${range[1]})`
+    })
+    // 拖动热力值范围时重算热力条颜色
+    watch(imgRange, (r) => {
+      applyImageRange(imageKeyboard.value, store.data.dataSetting, r.min, r.max)
     })
     // 从图片键盘切回参数键盘时，重新计算图表尺寸（隐藏期间宽度为 0）
     watch(() => imageKeyboard.value.active, (active) => {
@@ -668,6 +671,13 @@ export default defineComponent({
       option.visualMap.inRange = { color: heatColorRange(store.data.dataSetting) }
       // 图片键盘：配置有效时展示图片热力图
       imageKeyboard.value = buildImageKeyboardRender(store.data.dataSetting, keyStatHash)
+      // 保留用户已拖动的取值区间；数据上限变化导致区间失效时复位为完整区间
+      const upper = imageKeyboard.value.max
+      if (!(imgRange.value.max > 0) || imgRange.value.max > upper || imgRange.value.min >= upper) {
+        imgRange.value = { min: 0, max: upper }
+      } else {
+        applyImageRange(imageKeyboard.value, store.data.dataSetting, imgRange.value.min, imgRange.value.max)
+      }
       // tick 和 mouseDistance 不属于按键，排除
       arrRemove(allKey, 'tick');
       arrRemove(allKey, 'mouseDistance');
@@ -811,6 +821,8 @@ export default defineComponent({
       setupMinuteData() // 启动定时获取分钟信息
       detectClickMsg() //启动检查提示框显示
       addExtListener(myChartArr);
+      // 进入页面后默认定位到第一个子模块（键盘热力图），不沿用上个页面的滚动位置
+      nextTick(() => setTimeout(() => scrollToModule('intro86'), 100))
     })
     onUnmounted(() => {
       // 必须带上自己的回调：其它页面可能还持有连接，wsRefs 不归零时
@@ -933,6 +945,7 @@ export default defineComponent({
       mouseFinger,
       onMouseFingerChange,
       imageKeyboard,
+      imgRange,
       heatLegendCss
     }
   },

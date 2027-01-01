@@ -102,28 +102,7 @@ box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     white-space: nowrap;
 }
 
-/* 图片键盘下方的热力值范围指示（类似参数键盘的 visualMap） */
-.img-keyboard-legend {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-    max-width: 320px;
-}
-
-.img-keyboard-legend-bar {
-    flex: 1 1 auto;
-    height: 12px;
-    border-radius: 3px;
-    border: 1px solid rgba(128, 128, 128, 0.35);
-}
-
-.img-keyboard-legend-txt {
-    font-size: 12px;
-    color: #888;
-    min-width: 18px;
-    text-align: center;
-}
+/* 图片键盘下方热力值范围条的样式在 ImageKeyboardLegend.vue 组件内（组件自身作用域） */
 
 /* 移动端适配 */
 @media (max-width: 768px) {

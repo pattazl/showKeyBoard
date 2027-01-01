@@ -1094,8 +1094,8 @@ const standardKeyNames: string[] = [
 // 图片键盘中单个按键热力条配置
 interface ImageKeyCfg {
   key: string
-  x: number           // 相对图片的 X 坐标（图片原始像素，热力条中心）
-  y: number           // 相对图片的 Y 坐标
+  x: number           // 相对原图的 X 坐标（原图真实像素，热力条中心）
+  y: number           // 相对原图的 Y 坐标
   wMul: number        // 基准宽度倍数
   hMul: number        // 基准高度倍数
   value: number       // 设置界面预览用的热力数值 0-100
@@ -1105,10 +1105,12 @@ interface ImageKeyCfg {
 interface ImageKeyboardCfg {
   image: string       // 图片内容(dataURL)或位置
   imageName: string   // 图片名称
-  imgW: number        // 图片宽度(px)
-  imgH: number        // 图片高度(px)
-  baseWidth: number   // 基准宽度(px)
-  baseHeight: number  // 基准高度(px)
+  imgW: number        // 图片宽度(px，可能已被压缩)
+  imgH: number        // 图片高度(px，可能已被压缩)
+  origW: number       // 原图真实宽度(px)，按键坐标的基准，缺省时等于 imgW
+  origH: number       // 原图真实高度(px)，按键坐标的基准，缺省时等于 imgH
+  baseWidth: number   // 基准宽度(px，原图像素)，默认 30
+  baseHeight: number  // 基准高度(px，原图像素)，默认 30
   showKeyLabel: boolean // 是否在按键坐标上显示对应字母
   keys: ImageKeyCfg[]
 }
@@ -1157,15 +1159,19 @@ function heatColorRange(dataSetting: any): string[] {
   }
   return [from, to]
 }
-// 按数值计算热力条颜色
-function heatBarColor(dataSetting: any, value: number, max: number): string {
+// 按热力比例(0~1)计算热力条颜色，便于配合可拖动的取值区间使用
+function heatBarColorByRatio(dataSetting: any, ratio: number): string {
   const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
   const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
-  const t = max > 0 ? Number(value) / max : 0
+  const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
   if (Number(dataSetting?.heatColorMode) === 0) {
-    return heatWithAlpha(from, 0.15 + 0.85 * Math.max(0, Math.min(1, t)))
+    return heatWithAlpha(from, 0.15 + 0.85 * t)
   }
   return heatMixColor(from, to, t)
+}
+// 按数值计算热力条颜色
+function heatBarColor(dataSetting: any, value: number, max: number): string {
+  return heatBarColorByRatio(dataSetting, max > 0 ? Number(value) / max : 0)
 }
 // 解析图片键盘配置，格式不合法或图片缺失返回 null
 function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
@@ -1182,6 +1188,9 @@ function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
     if (!(imgW > 0) || !(imgH > 0)) {
       return null
     }
+    // 按键坐标以原图真实像素为基准（图片保存时可能被压缩），缺省时按图片自身尺寸处理
+    const origW = Number(o.origW) > 0 ? Number(o.origW) : imgW
+    const origH = Number(o.origH) > 0 ? Number(o.origH) : imgH
     const keys: ImageKeyCfg[] = []
     o.keys.forEach((k: any) => {
       if (!k || k.key == null || k.key === '') return
@@ -1200,8 +1209,10 @@ function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
       imageName: o.imageName == null ? '' : String(o.imageName),
       imgW,
       imgH,
-      baseWidth: Number(o.baseWidth) > 0 ? Number(o.baseWidth) : 20,
-      baseHeight: Number(o.baseHeight) > 0 ? Number(o.baseHeight) : 10,
+      origW,
+      origH,
+      baseWidth: Number(o.baseWidth) > 0 ? Number(o.baseWidth) : 30,
+      baseHeight: Number(o.baseHeight) > 0 ? Number(o.baseHeight) : 30,
       showKeyLabel: o.showKeyLabel === true || o.showKeyLabel === 1 || o.showKeyLabel === '1',
       keys
     }
@@ -1218,14 +1229,15 @@ function isImageKeyboardActive(dataSetting: any): boolean {
   return cfg != null && cfg.keys.length > 0
 }
 // 计算单个热力条的绝对定位样式（按图片百分比自适应缩放）
+// 坐标以原图真实像素为基准，换算成百分比后与图片是否被压缩无关
 // ratio 为当前热力值占最大值的比例，深浅（透明度）由热力值自动计算
 function imageBarStyle(cfg: ImageKeyboardCfg, k: ImageKeyCfg, color: string, ratio: number): any {
   const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
   return {
-    left: (k.x / cfg.imgW * 100) + '%',
-    top: (k.y / cfg.imgH * 100) + '%',
-    width: (cfg.baseWidth * k.wMul / cfg.imgW * 100) + '%',
-    height: (cfg.baseHeight * k.hMul / cfg.imgH * 100) + '%',
+    left: (k.x / cfg.origW * 100) + '%',
+    top: (k.y / cfg.origH * 100) + '%',
+    width: (cfg.baseWidth * k.wMul / cfg.origW * 100) + '%',
+    height: (cfg.baseHeight * k.hMul / cfg.origH * 100) + '%',
     background: color,
     opacity: 0.35 + 0.6 * t,
     filter: k.blur > 0 ? `blur(${k.blur}px)` : 'none'
@@ -1233,7 +1245,7 @@ function imageBarStyle(cfg: ImageKeyboardCfg, k: ImageKeyCfg, color: string, rat
 }
 // 生成今日/历史页面图片键盘的渲染数据
 function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
-  const result = { active: false, src: '', imgW: 0, imgH: 0, max: 0, bars: [] as any[] }
+  const result = { active: false, src: '', imgW: 0, imgH: 0, max: 0, range: { min: 0, max: 0 }, bars: [] as any[] }
   if (!isImageKeyboardActive(dataSetting)) {
     return result
   }
@@ -1255,6 +1267,7 @@ function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
   // 色阶上限取实际最大次数，保证真实热力值差异能完整体现
   const max = Math.max(Math.max(...counts), 10)
   result.max = max
+  result.range = { min: 0, max }
   let total = 0
   counts.forEach(v => { total += v })
   result.bars = cfg.keys.map((k, i) => {
@@ -1272,6 +1285,54 @@ function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
   })
   return result
 }
+// 按可拖动的取值区间重算图片键盘热力条颜色：低于下限取最小颜色，高于上限取最大颜色
+function applyImageRange(result: any, dataSetting: any, min: number, max: number) {
+  if (result == null || !Array.isArray(result.bars)) {
+    return
+  }
+  const cfg = parseImageKeyboard(dataSetting?.heatImageKeyboard)
+  if (cfg == null) {
+    return
+  }
+  const keyCfg: Record<string, ImageKeyCfg> = {}
+  cfg.keys.forEach(k => { keyCfg[String(k.key).toLowerCase()] = k })
+  const lo = Math.max(0, Number(min) || 0)
+  const hi = Number(max) || 0
+  result.range = { min: lo, max: hi }
+  result.bars.forEach((b: any) => {
+    const k = keyCfg[String(b.key).toLowerCase()]
+    if (k == null) {
+      return
+    }
+    const count = Number(b.count) || 0
+    const t = hi > lo ? Math.max(0, Math.min(1, (count - lo) / (hi - lo))) : (count >= hi ? 1 : 0)
+    b.style = imageBarStyle(cfg, k, heatBarColorByRatio(dataSetting, t), t)
+  })
+}
+
+
+// 进入页面后定位到指定子模块：各统计页共用同一个滚动容器，需主动复位滚动位置
+// offset 为固定选择栏预留的高度，避免子模块被顶部固定区域遮挡
+function scrollToModule(id: string, offset = 60) {
+  const el = document.getElementById(id)
+  if (el == null) {
+    return
+  }
+  let parent = el.parentElement
+  while (parent != null) {
+    const style = window.getComputedStyle(parent)
+    if (/(auto|scroll)/.test(style.overflowY) && parent.scrollHeight > parent.clientHeight + 4) {
+      break
+    }
+    parent = parent.parentElement
+  }
+  if (parent == null) {
+    el.scrollIntoView({ block: 'start' })
+    return
+  }
+  const delta = el.getBoundingClientRect().top - parent.getBoundingClientRect().top - offset
+  parent.scrollTop = Math.max(0, parent.scrollTop + delta)
+}
 
 export {
   deepCopy, ajax, splitArr, str2Type, setWS, openWS, closeWS, isWSOpen, arrRemove, getHistory, getServer,
@@ -1282,6 +1343,7 @@ export {
   defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap,
   dbSels,
   HEAT_COLOR_FROM, HEAT_COLOR_TO, standardKeyNames,
-  parseImageKeyboard, isImageKeyboardActive, buildImageKeyboardRender, heatColorRange, heatBarColor,
-  heatMixColor, heatWithAlpha, imageBarStyle
+  parseImageKeyboard, isImageKeyboardActive, buildImageKeyboardRender, applyImageRange,
+  heatColorRange, heatBarColor, heatBarColorByRatio,
+  heatMixColor, heatWithAlpha, imageBarStyle, scrollToModule
 }
