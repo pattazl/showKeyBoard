@@ -79,11 +79,11 @@ fn main() {
     let (ws_tx, ws_rx) = crossbeam_channel::bounded::<String>(256);
     let shared = stats::Shared::new(cfg, tx, ws_tx);
 
-    // 键鼠钩子线程（合并 getKeyInput 功能）
-    let hook_thread = input::start(shared.clone());
-
-    // 轮询线程：鼠标距离 + 手柄 + 分钟刷新
-    let poll_thread = joy::start(shared.clone());
+    // 键鼠钩子与轮询线程：必须在 boot 事件写入数据库之后才启动。
+    // 用 Option 声明，server::start 成功且 write_boot_event 完成后再 Some() 赋值，
+    // 确保 input 事件绝不会先于 boot 事件出现。
+    let mut hook_thread: Option<std::thread::JoinHandle<()>> = None;
+    let mut poll_thread: Option<std::thread::JoinHandle<()>> = None;
 
     // 阻止休眠检测线程：轮询系统 execution state，有阻止休眠时写 prevent_sleep 事件
     // Windows: powercfg /requests | macOS: pmset -g assertions
@@ -145,6 +145,11 @@ fn main() {
             server::compress_timeline_events();
             // 服务端已就绪：写本次 boot（内部会自动 repair 上一次异常退出缺失的 shutdown）
             server::write_boot_event(Some(merge_window_sec));
+
+            // boot 事件已写入数据库，此时才启动键鼠钩子和轮询线程。
+            // 确保 input 事件绝不会先于 boot 事件出现。
+            hook_thread = Some(input::start(shared.clone()));
+            poll_thread = Some(joy::start(shared.clone()));
         }
         Err(e) => {
             eprintln!("embedded server start failed: {}", e);
@@ -214,8 +219,8 @@ fn main() {
     exit_cleanup(&shared);
 
     shared.exit.store(true, Ordering::Relaxed);
-    let _ = hook_thread.join();
-    let _ = poll_thread.join();
+    if let Some(h) = hook_thread { let _ = h.join(); }
+    if let Some(p) = poll_thread { let _ = p.join(); }
     let _ = net_thread.join();
     let _ = bridge_thread.join();
     #[cfg(windows)]

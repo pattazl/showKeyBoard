@@ -104,7 +104,7 @@ fn set_key_down(vk: u32, down: bool) {
 fn detect_and_release_stuck(current_vk: u32) {
     // 遍历位图中所有按下的键（通常只有 0-3 个：用户同时按住的修饰键）
     for (idx, word) in KEY_DOWN_BITS.iter().enumerate() {
-        let mut bits = word.load(Ordering::Relaxed);
+        let bits = word.load(Ordering::Relaxed);
         if bits == 0 {
             continue;
         }
