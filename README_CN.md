@@ -21,6 +21,8 @@
 15. 支持根据键位(可自定义)分析各个手指的使用率
 16. 参考Manic Time 增加时间线功能，可以看到每天的活跃状态和应用时间分布
 17. 根据时间线，精确统计一段时间内时间的分配，用旭日图展示
+18. 支持自己上传图片做键盘热力图，并配置多种按键编辑功能，支持高斯模糊和径向渐变，键盘图片可以拍照，也可以通过网站生成，比如 [Keyboard Simulator | Design and test virtual keyboards](https://keyboardsimulator.xyz/)  
+19. 提供相关Ai的skill.md ，将此skill.md和对应的图片上传给多模态Ai后可以自动生成对应的JSON文件，减少手工配置工作量
 
 ## 系统要求
 
@@ -136,6 +138,12 @@
 一段时间内总时间分析
 
 ![image](screenshot/sun.png)
+自定义图片键盘的编辑界面
+![keyboardImage](screenshot/keyboardImageset.png)
+
+自定义图片键盘的展示界面
+
+![keyboardImageShow](screenshot/keyboardImageShow.png)
 
 ## 技术架构
 

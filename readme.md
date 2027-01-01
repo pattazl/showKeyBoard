@@ -22,7 +22,9 @@
 16. Refer to Manic Time and add a timeline function
 16. Refer to Manic Time to add a timeline function, which allows you to view daily activity status and application time distribution. 
 17. Based on the timeline, accurately calculate the allocation of time within a certain period and display it using a sunrise chart
-
+18. Support uploading images to create keyboard heat maps and configuring multiple key editing functions. Support Gaussian blur and radial gradient. Keyboard images can be photographed or generated through websites, such as 
+[Keyboard Simulator | Design and test virtual keyboards](https://keyboardsimulator.xyz/)  
+19. Provide skill.md related to AI, and upload this skill.md and corresponding images to multimodal AI to automatically generate corresponding JSON files, reducing manual configuration workload
 
 ## System Requirements
 
@@ -143,6 +145,14 @@ Daily timeline statistics
 Analysis of total time over a period of time
 
 ![image](screenshot/sun.png)
+
+Custom Image Keyboard Editing Interface
+
+![keyboardImage](screenshot/keyboardImageset.png)
+
+Custom Image Keyboard Display Interface
+
+![keyboardImageShow](screenshot/keyboardImageShow.png)
 
 ## Technical Architecture
 
