@@ -1071,6 +1071,7 @@ function updateMouseMap(config: any) {
 // 默认热力颜色：与参数键盘原有 ECharts visualMap 配色一致
 const HEAT_COLOR_FROM = '#50a3ba'
 const HEAT_COLOR_TO = '#d94e5d'
+const HEAT_COLOR_EMPTY = '#ffffff'   // 单色模式热力图的起点颜色
 // 标准键盘按键清单：参考 client 底层 vk_name（AHK 命名）以及鼠标按键
 const standardKeyNames: string[] = [
   ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''),
@@ -1139,11 +1140,6 @@ function rgb2hex(r: number, g: number, b: number): string {
   const to2 = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')
   return '#' + to2(r) + to2(g) + to2(b)
 }
-// 同色 + 透明度（用于单色模式）
-function heatWithAlpha(hex: string, alpha: number): string {
-  const [r, g, b] = hex2rgb(hex)
-  return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, alpha)).toFixed(3)})`
-}
 // 两个颜色的线性插值
 function heatMixColor(from: string, to: string, t: number): string {
   const rate = Math.max(0, Math.min(1, isNaN(t) ? 0 : t))
@@ -1156,8 +1152,8 @@ function heatColorRange(dataSetting: any): string[] {
   const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
   const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
   if (Number(dataSetting?.heatColorMode) === 0) {
-    // 单色：同一种颜色，用透明度体现深浅
-    return [heatWithAlpha(from, 0.15), from]
+    // 单色：从白色渐变到所选颜色，用深浅体现热力值
+    return [HEAT_COLOR_EMPTY, from]
   }
   return [from, to]
 }
@@ -1167,13 +1163,18 @@ function heatBarColorByRatio(dataSetting: any, ratio: number): string {
   const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
   const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
   if (Number(dataSetting?.heatColorMode) === 0) {
-    return heatWithAlpha(from, 0.15 + 0.85 * t)
+    return heatMixColor(HEAT_COLOR_EMPTY, from, t)
   }
   return heatMixColor(from, to, t)
 }
 // 按数值计算热力条颜色
 function heatBarColor(dataSetting: any, value: number, max: number): string {
   return heatBarColorByRatio(dataSetting, max > 0 ? Number(value) / max : 0)
+}
+// 模糊度默认值：高斯模糊取 baseWidth/10，径向渐变取 baseWidth/2，均四舍五入取整
+function defaultBlurValue(baseWidth: any, effect: any): number {
+  const bw = Number(baseWidth) > 0 ? Number(baseWidth) : 30
+  return Math.round(bw / (effect === 'radial' ? 2 : 10))
 }
 // 解析图片键盘配置，格式不合法或图片缺失返回 null
 function parseImageKeyboard(json: any): ImageKeyboardCfg | null {
@@ -1364,8 +1365,8 @@ export {
   showFinger, fingerOption, setLangContent, updateFingerMap, updateMouseMap,
   defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap,
   dbSels,
-  HEAT_COLOR_FROM, HEAT_COLOR_TO, standardKeyNames,
+  HEAT_COLOR_FROM, HEAT_COLOR_TO, HEAT_COLOR_EMPTY, standardKeyNames,
   parseImageKeyboard, isImageKeyboardActive, buildImageKeyboardRender, applyImageRange,
   heatColorRange, heatBarColor, heatBarColorByRatio,
-  heatMixColor, heatWithAlpha, imageBarStyle, scrollToModule
+  heatMixColor, defaultBlurValue, imageBarStyle, scrollToModule
 }

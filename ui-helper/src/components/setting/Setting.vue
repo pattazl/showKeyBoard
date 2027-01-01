@@ -605,7 +605,8 @@
               <div class="img-param-row">
                 <span class="var-tag">blurEffect</span>
                 <span class="intro">{{ contentText.intro315 }}</span>
-                <n-select v-model:value="imageCfg.blurEffect" size="small" style="width: 160px" :options="blurEffectOptions" />
+                <n-select :value="imageCfg.blurEffect" size="small" style="width: 160px" :options="blurEffectOptions"
+                  @update:value="onBlurEffectChange" />
               </div>
               <div class="img-param-row">
                 <span class="var-tag">blurValue</span>
@@ -673,10 +674,13 @@
                   <div style="margin-top: 8px;">
                     <span class="var-tag">baseWidth / baseHeight / blurEffect / blurValue / keys</span>
                     <span class="intro" style="margin-left: 6px;">{{ contentText.intro308 }}</span>
-                    <!-- 下载 AI 生成按键 JSON 的说明文档 -->
-                    <n-button text type="primary" style="margin-left: 6px;"
-                      @click="downloadSkillMd">skill.md</n-button>
-                    <span class="intro">{{ contentText.intro322 }}</span>
+                    <!-- 下载 AI 生成按键 JSON 的说明文档（醒目按钮） -->
+                    <n-button type="primary" size="small" style="margin-left: 8px;" @click="downloadSkillMd">
+                      <template #icon>
+                        <n-icon :component="DownloadOutline" />
+                      </template>
+                      {{ contentText.intro322 }}
+                    </n-button>
                     <n-input v-model:value="imageKeysJsonRef" type="textarea" show-count size="medium" rows="8"
                       style="width: 100%; margin-top: 4px;" @focus="imageKeysEditing = true"
                       @blur="onImageKeysJsonBlur" />
@@ -739,10 +743,11 @@ import { useAustinStore } from '../../App.vue'
 import {
   deepCopy, ajax, str2Type, splitArr, updateFingerMap, updateMouseMap
   , defaultFingerKeyNames, defaultMouseKeyNames, defaultFingerKeyMap, defaultMouseKeyMap
-  , standardKeyNames, parseImageKeyboard, heatColorRange, heatBarColor, heatWithAlpha, imageBarStyle
-  , HEAT_COLOR_FROM, HEAT_COLOR_TO
+  , standardKeyNames, parseImageKeyboard, heatColorRange, heatBarColor, defaultBlurValue, imageBarStyle
+  , HEAT_COLOR_FROM, HEAT_COLOR_TO, HEAT_COLOR_EMPTY
 } from '@/common.ts'
 import CodeDiff from './CodeDiff.vue'
+import { DownloadOutline } from '@vicons/ionicons5'
 // 内置图片键盘模板：图片与按键 JSON 一并打包进静态资源
 import macDemoImg from '@/res/demo/mac.webp'
 import macDemoJson from '@/res/demo/mac-keyboard-1200.json'
@@ -897,7 +902,7 @@ function createEmptyImageCfg() {
     baseHeight: 30,
     showKeyLabel: false,
     blurEffect: 'gauss',
-    blurValue: 0,
+    blurValue: defaultBlurValue(30, 'gauss'),
     keys: [] as any[]
   }
 }
@@ -1035,7 +1040,7 @@ export default defineComponent({
       const from = dataSetting.value.heatColorFrom || HEAT_COLOR_FROM
       const to = dataSetting.value.heatColorTo || HEAT_COLOR_TO
       if (!isParamColorGradient.value) {
-        return `linear-gradient(90deg, ${heatWithAlpha(from, 0.15)}, ${from})`
+        return `linear-gradient(90deg, ${HEAT_COLOR_EMPTY}, ${from})`
       }
       return `linear-gradient(90deg, ${from}, ${to})`
     })
@@ -1064,6 +1069,11 @@ export default defineComponent({
       { label: contentText.value.intro317, value: 'gauss' },
       { label: contentText.value.intro318, value: 'radial' }
     ])
+    // 切换模糊特效：模糊度回到该特效的默认值（高斯 = baseWidth/10，径向 = baseWidth/2）
+    function onBlurEffectChange(effect: string) {
+      imageCfg.value.blurEffect = effect
+      imageCfg.value.blurValue = defaultBlurValue(imageCfg.value.baseWidth, effect)
+    }
     // 可放置的按键清单：已放置的按键从清单中移除
     const filteredKeyList = computed(() => {
       const placed = new Set<string>(imageCfg.value.keys.map((k: any) => k.key))
@@ -1988,9 +1998,11 @@ export default defineComponent({
       filteredKeyList,
       selectedKeyRows,
       blurEffectOptions,
+      onBlurEffectChange,
       demoTemplates,
       applyDemoTemplate,
       downloadSkillMd,
+      DownloadOutline,
       imageCfg,
       imageSizeText,
       selectedKeys,
@@ -2137,7 +2149,7 @@ export default defineComponent({
 }
 .img-key-row {
   display: grid;
-  grid-template-columns: 80px 78px 78px 90px 90px 100px 90px 40px;
+  grid-template-columns: 80px 78px 78px 90px 90px 120px 160px 40px;
   gap: 6px;
   align-items: center;
   padding: 3px 0;
