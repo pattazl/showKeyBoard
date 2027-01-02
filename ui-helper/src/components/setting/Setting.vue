@@ -555,10 +555,20 @@
                     { label: contentText.intro278, value: 0 }]" />
                   <n-color-picker v-model:value="dataSetting.heatColorFrom" :modes="['hex']" :show-alpha="false"
                     style="width: 120px" />
+                  <n-color-picker v-if="isParamColorGradient" v-model:value="dataSetting.heatColorMid" :modes="['hex']"
+                    :show-alpha="false" style="width: 120px" />
                   <n-color-picker v-if="isParamColorGradient" v-model:value="dataSetting.heatColorTo" :modes="['hex']"
                     :show-alpha="false" style="width: 120px" />
                   <div class="heat-color-bar" :style="{ background: heatColorBarCss }"></div>
                 </n-space>
+              </template>
+            </n-list-item>
+            <n-list-item>{{ contentText.intro323 }}<span class="var-tag">heatValueMode</span>
+              <div class="intro">{{ contentText.intro324 }}</div>
+              <template #suffix>
+                <n-select v-model:value="dataSetting.heatValueMode" style="width: 120px" :options="[
+                  { label: contentText.intro325, value: 0 },
+                  { label: contentText.intro326, value: 1 }]" />
               </template>
             </n-list-item>
             <!-- 参数键盘：数据统计键盘 -->
@@ -743,8 +753,8 @@ import { useAustinStore } from '../../App.vue'
 import {
   deepCopy, ajax, str2Type, splitArr, updateFingerMap, updateMouseMap
   , defaultFingerKeyNames, defaultMouseKeyNames, defaultFingerKeyMap, defaultMouseKeyMap
-  , standardKeyNames, parseImageKeyboard, heatColorRange, heatBarColor, defaultBlurValue, imageBarStyle
-  , HEAT_COLOR_FROM, HEAT_COLOR_TO, HEAT_COLOR_EMPTY
+  , standardKeyNames, parseImageKeyboard, heatColorRange, heatBarColor, heatValueRatio, defaultBlurValue, imageBarStyle
+  , HEAT_COLOR_FROM, HEAT_COLOR_MID, HEAT_COLOR_TO, HEAT_COLOR_EMPTY
 } from '@/common.ts'
 import CodeDiff from './CodeDiff.vue'
 import { DownloadOutline } from '@vicons/ionicons5'
@@ -1038,11 +1048,12 @@ export default defineComponent({
     // 颜色条预览
     const heatColorBarCss = computed(() => {
       const from = dataSetting.value.heatColorFrom || HEAT_COLOR_FROM
+      const mid = dataSetting.value.heatColorMid || HEAT_COLOR_MID
       const to = dataSetting.value.heatColorTo || HEAT_COLOR_TO
       if (!isParamColorGradient.value) {
         return `linear-gradient(90deg, ${HEAT_COLOR_EMPTY}, ${from})`
       }
-      return `linear-gradient(90deg, ${from}, ${to})`
+      return `linear-gradient(90deg, ${from}, ${mid}, ${to})`
     })
     // 图片尺寸说明：图片被压缩保存时同时展示原图尺寸（按键坐标的原图基准）
     const imageSizeText = computed(() => {
@@ -1093,7 +1104,8 @@ export default defineComponent({
         return {}
       }
       const value = Math.max(0, Math.min(100, Number(k.value) || 0))
-      return imageBarStyle({ ...cfg, origW: ref.w, origH: ref.h }, k, heatBarColor(dataSetting.value, value, 100), value / 100)
+      return imageBarStyle({ ...cfg, origW: ref.w, origH: ref.h }, k, heatBarColor(dataSetting.value, value, 100),
+        heatValueRatio(dataSetting.value, value, 0, 100))
     }
     // 选择本地图片
     function pickImage() {
@@ -1589,7 +1601,7 @@ export default defineComponent({
       }
     }
     watch([() => dataSetting.value.heatColorMode, () => dataSetting.value.heatColorFrom,
-      () => dataSetting.value.heatColorTo], () => {
+      () => dataSetting.value.heatColorMid, () => dataSetting.value.heatColorTo], () => {
       applyHeatColorToChart()
     })
     watch(isImageKeyboardStyle, (val) => {
@@ -1753,7 +1765,8 @@ export default defineComponent({
       getDiffHash(hash, data.config.common, predata.config.common, contentText.value.menu?.setting1, contentText.value)
       getDiffHash(hash, data.config.dialog, predata.config.dialog, contentText.value.menu?.setting2, contentText.value)
       // dataSetting 中的热力键盘参数单独归入「键盘配置」，图片内容只展示摘要避免差异面板过大
-      const heatKeys = ['heatKeyboardStyle', 'heatColorMode', 'heatColorFrom', 'heatColorTo', 'heatImageKeyboard']
+      const heatKeys = ['heatKeyboardStyle', 'heatColorMode', 'heatColorFrom', 'heatColorMid', 'heatColorTo',
+        'heatValueMode', 'heatImageKeyboard']
       const dsNow: any = {}, dsPre: any = {}
       for (const k in dataSetting.value) {
         if (heatKeys.indexOf(k) < 0) dsNow[k] = dataSetting.value[k]

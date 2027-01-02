@@ -1068,9 +1068,10 @@ function updateMouseMap(config: any) {
   }
 }
 // ==================== 热力键盘（参数键盘 / 图片键盘）====================
-// 默认热力颜色：与参数键盘原有 ECharts visualMap 配色一致
-const HEAT_COLOR_FROM = '#50a3ba'
-const HEAT_COLOR_TO = '#d94e5d'
+// 默认热力颜色：低/中/高三段，取 ECharts 默认渐变色（浅米黄 → 浅橙红 → 深红）
+const HEAT_COLOR_FROM = '#f6efa6'
+const HEAT_COLOR_MID = '#d88273'
+const HEAT_COLOR_TO = '#bf444c'
 const HEAT_COLOR_EMPTY = '#ffffff'   // 单色模式热力图的起点颜色
 // 标准键盘按键清单：参考 client 底层 vk_name（AHK 命名）以及鼠标按键
 const standardKeyNames: string[] = [
@@ -1147,29 +1148,57 @@ function heatMixColor(from: string, to: string, t: number): string {
   const b = hex2rgb(to)
   return rgb2hex(a[0] + (b[0] - a[0]) * rate, a[1] + (b[1] - a[1]) * rate, a[2] + (b[2] - a[2]) * rate)
 }
-// 热力图颜色范围：数组首尾两个颜色，直接用于 ECharts visualMap.inRange
+// 热力图颜色范围：低/中/高三段颜色，直接用于 ECharts visualMap.inRange
 function heatColorRange(dataSetting: any): string[] {
   const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
+  const mid = dataSetting?.heatColorMid || HEAT_COLOR_MID
   const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
   if (Number(dataSetting?.heatColorMode) === 0) {
     // 单色：从白色渐变到所选颜色，用深浅体现热力值
     return [HEAT_COLOR_EMPTY, from]
   }
-  return [from, to]
+  // 彩色：低 → 中 → 高，ECharts 在相邻两色之间自动插值
+  return [from, mid, to]
 }
 // 按热力比例(0~1)计算热力条颜色，便于配合可拖动的取值区间使用
 function heatBarColorByRatio(dataSetting: any, ratio: number): string {
   const from = dataSetting?.heatColorFrom || HEAT_COLOR_FROM
+  const mid = dataSetting?.heatColorMid || HEAT_COLOR_MID
   const to = dataSetting?.heatColorTo || HEAT_COLOR_TO
   const t = Math.max(0, Math.min(1, isNaN(ratio) ? 0 : ratio))
   if (Number(dataSetting?.heatColorMode) === 0) {
     return heatMixColor(HEAT_COLOR_EMPTY, from, t)
   }
-  return heatMixColor(from, to, t)
+  // 彩色：0~0.5 由低到中，0.5~1 由中到高
+  return t < 0.5 ? heatMixColor(from, mid, t * 2) : heatMixColor(mid, to, (t - 0.5) * 2)
 }
 // 按数值计算热力条颜色
 function heatBarColor(dataSetting: any, value: number, max: number): string {
-  return heatBarColorByRatio(dataSetting, max > 0 ? Number(value) / max : 0)
+  return heatBarColorByRatio(dataSetting, heatValueRatio(dataSetting, value, 0, max))
+}
+// 热力值换算：对数模式先取 log(1+v)，让次数较少的按键颜色差异更明显
+function heatScaleValue(dataSetting: any, value: any): number {
+  const v = Math.max(0, Number(value) || 0)
+  return Number(dataSetting?.heatValueMode) === 1 ? Math.log(1 + v) : v
+}
+// 热力比例(0~1)：value 在 [min,max] 区间中的位置，对数模式下按对数缩放
+function heatValueRatio(dataSetting: any, value: any, min: any, max: any): number {
+  const lo = heatScaleValue(dataSetting, min)
+  const hi = heatScaleValue(dataSetting, max)
+  const v = heatScaleValue(dataSetting, value)
+  if (hi <= lo) {
+    return v >= hi ? 1 : 0
+  }
+  return Math.max(0, Math.min(1, (v - lo) / (hi - lo)))
+}
+// visualMap 手柄标签格式化：对数模式下把换算后的值还原成真实次数
+function heatValueFormatter(dataSetting: any) {
+  const log = Number(dataSetting?.heatValueMode) === 1
+  const fmt = (v: any) => {
+    const n = Number(v) || 0
+    return String(Math.max(0, Math.round(log ? Math.exp(n) - 1 : n)))
+  }
+  return (value: any, value2: any) => (value2 == null ? fmt(value) : fmt(value) + ' - ' + fmt(value2))
 }
 // 模糊度默认值：高斯模糊取 baseWidth/10，径向渐变取 baseWidth/2，均四舍五入取整
 function defaultBlurValue(baseWidth: any, effect: any): number {
@@ -1303,7 +1332,7 @@ function buildImageKeyboardRender(dataSetting: any, keyStatHash: any) {
       // 开启「显示按键」时热力条上显示按键字母，否则显示真实次数；提示内容始终为次数与占比
       label: cfg.showKeyLabel ? k.key : '', //count 不显示次数,
       tip: `${k.key}: ${count} (${percent}%)`,
-      style: imageBarStyle(cfg, k, heatBarColor(dataSetting, count, max), count / max)
+      style: imageBarStyle(cfg, k, heatBarColor(dataSetting, count, max), heatValueRatio(dataSetting, count, 0, max))
     }
   })
   return result
@@ -1328,7 +1357,7 @@ function applyImageRange(result: any, dataSetting: any, min: number, max: number
       return
     }
     const count = Number(b.count) || 0
-    const t = hi > lo ? Math.max(0, Math.min(1, (count - lo) / (hi - lo))) : (count >= hi ? 1 : 0)
+    const t = heatValueRatio(dataSetting, count, lo, hi)
     b.style = imageBarStyle(cfg, k, heatBarColorByRatio(dataSetting, t), t)
   })
 }
@@ -1365,8 +1394,8 @@ export {
   showFinger, fingerOption, setLangContent, updateFingerMap, updateMouseMap,
   defaultFingerKeyNames, defaultMouseKeyNames, fingerKeyMap, mouseKeyMap,defaultFingerKeyMap, defaultMouseKeyMap,
   dbSels,
-  HEAT_COLOR_FROM, HEAT_COLOR_TO, HEAT_COLOR_EMPTY, standardKeyNames,
+  HEAT_COLOR_FROM, HEAT_COLOR_MID, HEAT_COLOR_TO, HEAT_COLOR_EMPTY, standardKeyNames,
   parseImageKeyboard, isImageKeyboardActive, buildImageKeyboardRender, applyImageRange,
-  heatColorRange, heatBarColor, heatBarColorByRatio,
+  heatColorRange, heatBarColor, heatBarColorByRatio, heatScaleValue, heatValueRatio, heatValueFormatter,
   heatMixColor, defaultBlurValue, imageBarStyle, scrollToModule
 }

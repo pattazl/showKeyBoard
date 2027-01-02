@@ -157,6 +157,7 @@ import { CanvasRenderer } from 'echarts/renderers';
 import {
   arrRemove, getHistory, ajax, ajaxMulti, mergeKeyCountByTick, mergeDateArrays, showLeftKey, railStyle, showAppChart, appPath2Name, deepCopy, dateFormat, addExtListener, removeExtListener, getDbs, setDbSel, exportToText
   , showFinger, fingerOption, setLangContent, buildImageKeyboardRender, applyImageRange, heatColorRange
+  , heatScaleValue, heatValueFormatter
   , scrollToModule
 } from '@/common';
 import content from '../../content.js';
@@ -182,6 +183,7 @@ echarts.use([
 let hashTxtData = {}; // 按键上显示的内容
 let hashOriData = {}; // 原始定义的内容，提示框上显示
 let hashPercentData = {}; // 每个按键的占比（相同按键跨位置归并后计算）
+let hashCountData = {}; // 每个单元格的真实次数（对数模式下 data 中保存的是换算值，提示框仍显示真实次数）
 let historyData = []
 let keyData = [];
 let appNameListMap = {};
@@ -232,7 +234,8 @@ var option = {
           //自定义提示信息
           let dataCon = p.data;
           let key = dataCon[0] + ',' + dataCon[1]
-          let count = dataCon[2];
+          // 对数模式下 data 中保存的是换算值，提示框始终显示真实次数
+          let count = hashCountData[key] ?? dataCon[2];
           // 占比在 showHash 中按「归并后的按键」统一计算，避免同一按键多位置重复计入
           let percent = hashPercentData[key] ?? '0.00';
           let txtCon = hashOriData[key] + '<hr> ' + count + ', ' + percent + '%';
@@ -389,6 +392,7 @@ export default defineComponent({
     hashTxtData = {}; // 按键上显示的内容
     hashOriData = {}; // 原始定义的内容，提示框上显示
     hashPercentData = {}; // 每个按键的占比（相同按键跨位置归并后计算）
+    hashCountData = {}; // 每个单元格的真实次数
     historyData = []
 
     const contentText = computed(() => { setLangContent(content[props.lang]); return content[props.lang] })
@@ -423,7 +427,7 @@ export default defineComponent({
     // 图片键盘下方的热力值范围指示（与参数键盘 visualMap 配色一致）
     const heatLegendCss = computed(() => {
       const range = heatColorRange(store.data.dataSetting)
-      return `linear-gradient(90deg, ${range[0]}, ${range[1]})`
+      return `linear-gradient(90deg, ${range.join(', ')})`
     })
     // 拖动热力值范围时重算热力条颜色
     watch(imgRange, (r) => {
@@ -581,17 +585,16 @@ export default defineComponent({
     function showHash(keyStatHash) {
       let keyArr = []  // 已经统计的数据清单
       let allKey = Object.keys(keyStatHash)
+      const ds = store.data.dataSetting
       // 热力图颜色（参数键盘/图片键盘均生效）
-      option.visualMap.inRange = { color: heatColorRange(store.data.dataSetting) }
+      option.visualMap.inRange = { color: heatColorRange(ds) }
+      // 对数模式下 data 中保存的是换算值，手柄标签需还原成真实次数
+      option.visualMap.formatter = heatValueFormatter(ds)
       // 图片键盘：配置有效时展示图片热力图
       imageKeyboard.value = buildImageKeyboardRender(store.data.dataSetting, keyStatHash)
-      // 保留用户已拖动的取值区间；数据上限变化导致区间失效时复位为完整区间
+      // 色带范围默认是 0 ~ 最大值：每次查询后复位，不沿用上一次选择的区间
       const upper = imageKeyboard.value.max
-      if (!(imgRange.value.max > 0) || imgRange.value.max > upper || imgRange.value.min >= upper) {
-        imgRange.value = { min: 0, max: upper }
-      } else {
-        applyImageRange(imageKeyboard.value, store.data.dataSetting, imgRange.value.min, imgRange.value.max)
-      }
+      imgRange.value = { min: 0, max: upper }
       // tick 和 mouseDistance 不属于按键，排除
       arrRemove(allKey, 'tick');
       arrRemove(allKey, 'mouseDistance');
@@ -627,7 +630,9 @@ export default defineComponent({
         if (val != '-') {
           keyArr.push(val) // 排序时候要去掉 '-'
         }
-        return [item[0], item[1], val];
+        // 真实次数单独保存：提示框显示真实次数，热力图使用（对数模式）换算后的值
+        hashCountData[item[0] + ',' + item[1]] = val
+        return [item[0], item[1], val === '-' ? val : heatScaleValue(ds, val)];
       });
       option.series[0].data = cellData
       // 相同按键（不同位置）合并归一：总次数按「去重后的按键 id」统计，同一按键只计一次
@@ -643,15 +648,23 @@ export default defineComponent({
         totalKeyCount += Number(keyStatHash[id] ?? 0)
       })
       cellData.forEach(function (cell: any) {
-        hashPercentData[cell[0] + ',' + cell[1]] = (totalKeyCount > 0 && typeof cell[2] === 'number')
-          ? (cell[2] / totalKeyCount * 100).toFixed(2)
+        const realCount = hashCountData[cell[0] + ',' + cell[1]]
+        hashPercentData[cell[0] + ',' + cell[1]] = (totalKeyCount > 0 && typeof realCount === 'number')
+          ? (realCount / totalKeyCount * 100).toFixed(2)
           : '0.00'
       })
       if (keyArr.length > 5) {
         let arr = keyArr.sort((a, b) => b - a)
-        option.visualMap.max = Math.max(arr[3], 10) // 第4个
+        option.visualMap.max = heatScaleValue(ds, Math.max(arr[3], 10)) // 第4个
+      } else {
+        // 数据较少时固定上限，避免沿用上一次（可能已按对数换算）的上限导致颜色失真
+        option.visualMap.max = heatScaleValue(ds, 100)
       }
       option && myChartArr[0].setOption(option);
+      if (myChartArr[0]) {
+        // 参数键盘色带：默认复位为 0 ~ 最大值，避免记住上一次选择的区间
+        myChartArr[0].setOption({ visualMap: { range: [0, option.visualMap.max] } })
+      }
       // 图片键盘模式：剩余按键应排除图片键盘上真实展示的按键（不区分大小写）
       if (imageKeyboard.value.active) {
         const placed = new Set<string>(imageKeyboard.value.bars.map((b: any) => String(b.key).toUpperCase()))
