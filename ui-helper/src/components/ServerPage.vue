@@ -45,7 +45,7 @@ import {setOpt} from '../leftmenu';
 import { useMessage } from 'naive-ui';
 import { deepCopy,ajax,str2Type, openWS, closeWS
   ,fingerKeyMap,mouseKeyMap,updateFingerMap,updateMouseMap,
-  HEAT_COLOR_FROM, HEAT_COLOR_TO,
+  HEAT_COLOR_FROM, HEAT_COLOR_MID, HEAT_COLOR_TO,
  } from '@/common.ts'
 import { useAustinStore } from '@/App.vue'
 
@@ -117,7 +117,9 @@ export default defineComponent({
         data.dataSetting.heatKeyboardStyle = data.dataSetting.heatKeyboardStyle??0
         data.dataSetting.heatColorMode = data.dataSetting.heatColorMode??1
         data.dataSetting.heatColorFrom = data.dataSetting.heatColorFrom??HEAT_COLOR_FROM
+        data.dataSetting.heatColorMid = data.dataSetting.heatColorMid??HEAT_COLOR_MID
         data.dataSetting.heatColorTo = data.dataSetting.heatColorTo??HEAT_COLOR_TO
+        data.dataSetting.heatValueMode = data.dataSetting.heatValueMode??0
         data.dataSetting.heatImageKeyboard = data.dataSetting.heatImageKeyboard??''
         updateFingerMap(data.dataSetting.fingerKeyMap)
         updateMouseMap(data.dataSetting.mouseKeyMap)

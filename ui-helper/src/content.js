@@ -332,7 +332,7 @@ export default {
 	intro302: '图片读取失败，请更换图片',
 	intro303: '图片键盘保存后会应用到今日数据和历史分析的键盘显示',
 	intro304: '设置数据统计页中键盘热力图的显示样式：参数键盘使用内置按键布局，图片键盘使用本地图片并手动放置按键热力条',
-	intro305: '热力图颜色支持单色（由白色渐变到所选颜色）或彩色渐变，参数键盘和图片键盘均生效',
+	intro305: '热力图颜色支持单色（由白色渐变到所选颜色）或彩色渐变（低/中/高三段颜色），参数键盘和图片键盘均生效',
 	intro306: '搜索按键',
 	intro307: '删除按键',
 	intro308: '按键数据(JSON)，包含 baseWidth、baseHeight、blurEffect、blurValue 与 keys，可直接修改，与上方配置双向同步；x,y 为相对原图的真实像素坐标',
@@ -350,6 +350,10 @@ export default {
 	intro320: 'Mac 键盘模板',
 	intro321: '全键盘模板',
 	intro322: '下载 skill.md（AI 生成按键 JSON 说明）',
+	intro323: '热力值算法',
+	intro324: '常规按次数线性映射颜色；对数模式先对次数取对数再映射，次数较少的按键颜色差异更明显',
+	intro325: '常规',
+	intro326: '对数',
   },
   'en-US': {
     title: 'Show Keyboard Management',
@@ -683,7 +687,7 @@ export default {
 	intro302: 'Failed to read the image, please choose another one',
 	intro303: 'The image keyboard takes effect on Today and History after saving',
 	intro304: 'Configure how the heatmap keyboard is displayed on the statistics pages: the parameter keyboard uses the built-in layout, while the image keyboard uses a local image with manually placed heatmap bars',
-	intro305: 'Heatmap colors support single color (same hue with different depth) or colorful gradient, applied to both keyboard types',
+	intro305: 'Heatmap colors support single color (white gradient to the picked color) or colorful gradient (low/mid/high three colors), applied to both keyboard types',
 	intro306: 'Search keys',
 	intro307: 'Remove key',
 	intro308: 'Key data (JSON) with baseWidth, baseHeight, blurEffect, blurValue and keys, editable and kept in sync with the configuration above; x,y are real pixel coordinates of the original image',
@@ -701,5 +705,9 @@ export default {
 	intro320: 'Mac keyboard template',
 	intro321: 'Full keyboard template',
 	intro322: 'Download skill.md (AI key-JSON guide)',
+	intro323: 'Heat value algorithm',
+	intro324: 'Normal maps counts to colors linearly; logarithmic takes log of counts first so keys with fewer presses stand out more',
+	intro325: 'Normal',
+	intro326: 'Logarithmic',
   }
 };
